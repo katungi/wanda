@@ -8,6 +8,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "Wanda: utvidelsesbutikkene, som søkes i samlet og spørres om en utvidelse i denne rekkefølgen. En installert utvidelse oppdateres bare fra butikken den kom fra. Produktets butikker er oppført som standard: en oppføring med `id` til en av dem endrer bare feltene den angir, og `\"enabled\": false` slår den av. Alle andre oppføringer legger til en butikk og trenger `type` og `url`. Bruk **Flytt opp** og **Flytt ned** i **Utvidelser: Administrer butikker...** for å angi prioritet. Den første aktiverte butikken som har den forespurte utvidelsen, brukes. Produktets butikker som mangler i denne listen, kommer først.",
 			"window.appIcon": "Wanda: utseendet til Dock-ikonet. Det følger systemets lyse eller mørke utseende; Finder og Launchpad beholder standardikonet.",
+			"window.appIcon.midnight": "En lys tryllestav og stjerne på midnattsblå bakgrunn.",
+			"window.appIcon.porcelain": "En mørk tryllestav og stjerne på porselensfarget bakgrunn.",
+			"window.appIcon.tangerine": "En svart tryllestav og stjerne på mandarinfarget bakgrunn.",
+			"window.appIcon.lavender": "En svart tryllestav og stjerne på lavendelfarget bakgrunn.",
 			"window.appIcon.bars": "Tryllestaven på svart bakgrunn.",
 			"window.appIcon.barsCream": "En grønn tryllestav på kremfarget bakgrunn, mørkebrun i mørk modus.",
 			"window.appIcon.default": "Wanda-ikonet: en tryllestav og stjerner på grønn bakgrunn.",
@@ -144,10 +148,10 @@
 			"urlTaken": "Butikken «{0}» har denne URL-en."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Importer fra VS Code (Stable eller Insiders), Cursor eller VSCodium...",
+			"command": "Importer fra VS Code (Stable eller Insiders), Cursor, Windsurf eller VSCodium...",
 			"copyFailed": "{0} Kopiering fra {1} mislyktes: {2}",
 			"done": "Importert fra {0}: {1} innstillinger, {2} hurtigtaster, {3} kodesnuttfiler, {4} oppføringer for grensesnittilstand, {5} nylig åpnede oppføringer; installerer {6} utvidelser fra Open VSX, ellers fra utvidelsesmappen til {0}.",
-			"noSource": "Fant ingen brukerdata fra VS Code (Stable eller Insiders), Cursor eller VSCodium.",
+			"noSource": "Fant ingen brukerdata fra VS Code (Stable eller Insiders), Cursor, Windsurf eller VSCodium.",
 			"notInstalled": "Utvidelser fra {0} som ikke ble installert:\n{1}",
 			"nothing": "{0} har ingenting å importere.",
 			"recentlyOpened": "Nylig åpnet",

@@ -157,6 +157,21 @@ class ChatView {
 		}
 	}
 
+	/** The agents to offer in chats, and the one that new chats start with. No selection offers all of them. */
+	async choose({ selected = [], default: id }) {
+		const unwanted = selected.length ? this.agents().filter(agent => !selected.includes(agent.id)).map(agent => agent.id) : [];
+		await this.context.globalState.update('hiddenAgents', unwanted);
+		await this.context.globalState.update('onboarded', true);
+		if (id && this.agent(id)) { await this.setAgent(id); }
+		this.sendState();
+	}
+
+	/** An agent the current chat has stays listed. */
+	offered() {
+		const hidden = this.context.globalState.get('hiddenAgents', []);
+		return this.agents().filter(({ id }) => id === this.current.agentId || !hidden.includes(id));
+	}
+
 	async refreshAgents() {
 		this.detected = await detect(this.agents());
 		await this.context.globalState.update('detected', this.detected);
@@ -204,7 +219,7 @@ class ChatView {
 			type: 'state', thread: current.id, title: current.title, running: current.running, waiting: current.permissions.size > 0, progress: current.progress, usage: current.usage,
 			queue: current.queue.map(({ text, images }) => text || `${images.length} image`), ...this.shownOptions,
 			agent: agent && { id: agent.id, name: agent.name, login: !!agent.login },
-			agents: this.agents().map(({ id, name }) => ({ id, name, installed: this.detected.find(info => info.id === id)?.installed ?? true })),
+			agents: this.offered().map(({ id, name }) => ({ id, name, installed: this.detected.find(info => info.id === id)?.installed ?? true })),
 			history: this.index, open: !!this.cwd, trusted: this.trusted(),
 		});
 	}

@@ -1,9 +1,12 @@
-//! `workbench.action.importSettings` (port feature, Artur; Wanda's onboarding runs it): pick an installed VS Code (Stable or Insiders),
-//! Cursor or VSCodium, see what will be imported, and write it into the current profile; the extensions are
+//! `workbench.action.importSettings` (port feature, Artur; `onboarding/import.rs` has a page for it): pick an installed VS Code (Stable or Insiders),
+//! Cursor, Windsurf or VSCodium, see what will be imported, and write it into the current profile; the extensions are
 //! installed again from Open VSX, and the ones Open VSX cannot give are copied from that editor's extensions folder.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use exthost::extension_management::Job;
-use gpui::{AppContext, Context, Window};
+use gpui::{AppContext, Context, Task, Window};
 use serde_json::Value;
 
 use super::Workbench;
@@ -24,7 +27,7 @@ impl Workbench {
     fn pick_settings_import_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let sources = import_sources();
         if sources.is_empty() {
-            self.notify_error(crate::nls::localize_args("rscode/workbench/settingsImport#noSource", "No VS Code (Stable or Insiders), Cursor or VSCodium user data was found.", &[]));
+            self.notify_error(crate::nls::localize_args("rscode/workbench/settingsImport#noSource", "No VS Code (Stable or Insiders), Cursor, Windsurf or VSCodium user data was found.", &[]));
             return;
         }
         let mut input = QuickInput::new(0, Kind::QuickPick);
@@ -97,6 +100,7 @@ impl Workbench {
                 disabled_extensions: if chosen.contains(&3) { import.disabled_extensions } else { Vec::new() },
                 ui_state: if chosen.contains(&4) { import.ui_state } else { Default::default() },
                 recently_opened: if chosen.contains(&5) { import.recently_opened } else { Vec::new() },
+                left_out: import.left_out,
             };
             let _ = workbench.update_in(cx, |workbench, window, cx| workbench.write_settings_import(&source, import, window, cx));
         })
@@ -105,14 +109,41 @@ impl Workbench {
 
     fn write_settings_import(&mut self, source: &Source, import: Import, window: &mut Window, cx: &mut Context<Self>) {
         let name = source.name;
-        let Some(profile) = self.user_data_profiles.state.as_ref().map(|state| state.current.clone()) else { return };
-        let settings_file = self.settings.lock().unwrap().user_files().settings.clone();
-        let target = Target { settings: &settings_file, keybindings: &profile.keybindings_resource, snippets_home: &profile.snippets_home };
-        let written = settings_import::write(&import, &target, &self.settings.lock().unwrap().configuration);
-        let written = match written {
-            Ok(written) => written,
+        let applied = match self.apply_settings_import(import, window, cx) {
+            Ok(applied) => applied,
             Err(error) => return self.notify_error(error),
         };
+        let Applied { written, ui_state, recently_opened, missing } = applied;
+        let message = crate::nls::localize_args(
+            "rscode/workbench/settingsImport#done",
+            "Imported from {0}: {1} settings, {2} keyboard shortcuts, {3} snippet files, {4} UI state entries, {5} recently opened entries; installing {6} extensions from Open VSX, else from {0}'s extensions folder.",
+            &[name, &written.settings.to_string(), &written.keybindings.to_string(), &written.snippets.to_string(), &ui_state.to_string(), &recently_opened.to_string(), &missing.len().to_string()],
+        );
+        drop(self.prompt_notification(Severity::Info, message, &[]));
+        cx.notify();
+        if missing.is_empty() {
+            return;
+        }
+        let installed = self.install_imported_extensions(source, missing, Rc::default(), window, cx);
+        cx.spawn(async move |workbench, cx| {
+            let failed = installed.await;
+            if failed.is_empty() {
+                return;
+            }
+            let lines: Vec<String> = failed.iter().map(|(id, reason)| format!("{id}: {reason}")).collect();
+            let message = crate::nls::localize_args("rscode/workbench/settingsImport#notInstalled", "Extensions from {0} that were not installed:\n{1}", &[name, &lines.join("\n")]);
+            let _ = workbench.update(cx, |workbench, _| workbench.notify_error(message));
+        })
+        .detach();
+    }
+
+    /// Writes `import` into the current profile, all but its extensions.
+    pub(crate) fn apply_settings_import(&mut self, import: Import, window: &mut Window, cx: &mut Context<Self>) -> Result<Applied, String> {
+        let no_profile = || crate::nls::localize_args("rscode/workbench/settingsImport#noProfile", "There is no profile to import into.", &[]);
+        let profile = self.user_data_profiles.state.as_ref().map(|state| state.current.clone()).ok_or_else(no_profile)?;
+        let settings_file = self.settings.lock().unwrap().user_files().settings.clone();
+        let target = Target { settings: &settings_file, keybindings: &profile.keybindings_resource, snippets_home: &profile.snippets_home };
+        let written = settings_import::write(&import, &target, &self.settings.lock().unwrap().configuration)?;
         self.reload_changed_settings_files(cx);
         crate::profile_template::store_user_state(&mut self.profile_storage.lock().unwrap(), &import.ui_state);
         let recently_opened = import.recently_opened.len();
@@ -131,45 +162,46 @@ impl Workbench {
                 enablement.set_user_state(&Identifier { id: id.clone(), uuid: None }, EnablementState::DisabledGlobally);
             }
         }
-        let message = crate::nls::localize_args(
-            "rscode/workbench/settingsImport#done",
-            "Imported from {0}: {1} settings, {2} keyboard shortcuts, {3} snippet files, {4} UI state entries, {5} recently opened entries; installing {6} extensions from Open VSX, else from {0}'s extensions folder.",
-            &[name, &written.settings.to_string(), &written.keybindings.to_string(), &written.snippets.to_string(), &import.ui_state.len().to_string(), &recently_opened.to_string(), &missing.len().to_string()],
-        );
-        drop(self.prompt_notification(Severity::Info, message, &[]));
         cx.notify();
-        if missing.is_empty() {
-            return;
-        }
-        let from_gallery = self.install_gallery_extensions(missing, window, cx);
+        Ok(Applied { written, ui_state: import.ui_state.len(), recently_opened, missing })
+    }
+
+    /// Installs `missing` from the gallery, and what that cannot give from `source`'s folder. `done` counts the ones it
+    /// is through with; the answer names those that did not install, each with why.
+    pub(crate) fn install_imported_extensions(&mut self, source: &Source, missing: Vec<String>, done: Rc<Cell<usize>>, window: &mut Window, cx: &mut Context<Self>) -> Task<Vec<(String, String)>> {
+        let name = source.name;
+        let from_gallery = self.install_gallery_extensions_counting(missing, done.clone(), window, cx);
         let extensions_dir = source.extensions_dir.clone();
         cx.spawn(async move |workbench, cx| {
             let mut failed = Vec::new();
             for (id, reason) in from_gallery.await {
+                done.set(done.get() + 1);
                 // A publisher the user did not trust stays out.
                 let folder = settings_import::extension_folder(&extensions_dir, &id).filter(|_| reason != super::trusted_publishers::CANCELED);
                 let Some(folder) = folder else {
                     failed.push((id, reason));
                     continue;
                 };
-                let Ok(reply) = workbench.update(cx, |workbench, _| workbench.host.run_extensions(Job::InstallFolder(folder))) else { return };
+                let Ok(reply) = workbench.update(cx, |workbench, _| workbench.host.run_extensions(Job::InstallFolder(folder))) else { return failed };
                 match reply.await.unwrap_or_else(|_| Err(crate::nls::localize_args("rscode/workbench/extensions#hostNotRunning", "The extension host is not running.", &[]))) {
                     Ok(running) => drop(workbench.update(cx, |workbench, cx| workbench.set_running_extensions(running, cx))),
                     Err(error) => failed.push((id, crate::nls::localize_args("rscode/workbench/settingsImport#copyFailed", "{0} Copying it from {1} failed: {2}", &[&reason, name, &error.to_string()]))),
                 }
             }
-            if failed.is_empty() {
-                return;
-            }
-            let lines: Vec<String> = failed.iter().map(|(id, reason)| format!("{id}: {reason}")).collect();
-            let message = crate::nls::localize_args("rscode/workbench/settingsImport#notInstalled", "Extensions from {0} that were not installed:\n{1}", &[name, &lines.join("\n")]);
-            let _ = workbench.update(cx, |workbench, _| workbench.notify_error(message));
+            failed
         })
-        .detach();
     }
 }
 
-fn import_sources() -> Vec<Source> {
+/// What [`Workbench::apply_settings_import`] wrote, and the extensions still to install.
+pub(crate) struct Applied {
+    pub written: settings_import::Written,
+    pub ui_state: usize,
+    pub recently_opened: usize,
+    pub missing: Vec<String>,
+}
+
+pub(crate) fn import_sources() -> Vec<Source> {
     let home = crate::home_dir().unwrap_or_default();
     settings_import::sources(&home)
 }

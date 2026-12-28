@@ -3,6 +3,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: obchody s rozšířeními, které se prohledávají společně a na rozšíření se jich ptá v tomto pořadí. Nainstalované rozšíření se aktualizuje jen z obchodu, ze kterého pochází. Obchody produktu jsou v seznamu ve výchozím nastavení: položka s `id` některého z nich změní jen pole, která uvádí, a `\"enabled\": false` ho vypne. Jakákoli jiná položka přidá obchod a potřebuje `type` a `url`. Prioritu nastavíte pomocí příkazů **Přesunout nahoru** a **Přesunout dolů** v nabídce **Rozšíření: Spravovat obchody...**. Použije se první povolený obchod, který má požadované rozšíření. Obchody produktu vynechané z tohoto seznamu jsou na začátku.",
 			"window.appIcon": "RSCode: vzhled ikony v Docku. Řídí se světlým nebo tmavým vzhledem systému; Finder a Launchpad si ponechávají výchozí ikonu.",
+			"window.appIcon.midnight": "Světlá hůlka s hvězdou na půlnočně modrém pozadí.",
+			"window.appIcon.porcelain": "Tmavá hůlka s hvězdou na porcelánovém pozadí.",
+			"window.appIcon.tangerine": "Černá hůlka s hvězdou na mandarinkovém pozadí.",
+			"window.appIcon.lavender": "Černá hůlka s hvězdou na levandulovém pozadí.",
 			"window.appIcon.bars": "Tři šikmé pruhy s přechodem, odsazené jako řádky kódu, na černém pozadí.",
 			"window.appIcon.barsCream": "Tři pruhy na krémovém pozadí, v tmavém režimu na černém.",
 			"window.appIcon.default": "Ikona RSCode: šikmý blokový kurzor se dvěma očima na oranžovém pozadí.",
@@ -139,10 +143,10 @@
 			"urlTaken": "Tuto adresu URL má obchod {0}."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Importovat z VS Code (Stable nebo Insiders), Cursor nebo VSCodium...",
+			"command": "Importovat z VS Code (Stable nebo Insiders), Cursor, Windsurf nebo VSCodium...",
 			"copyFailed": "{0} Kopírování z {1} selhalo: {2}",
 			"done": "Importováno z {0}: nastavení: {1}, klávesové zkratky: {2}, soubory fragmentů kódu: {3}, položky stavu uživatelského rozhraní: {4}, naposledy otevřené položky: {5}; instalují se rozšíření ({6}) z Open VSX, jinak ze složky rozšíření {0}.",
-			"noSource": "Nenašla se žádná uživatelská data VS Code (Stable nebo Insiders), Cursor ani VSCodium.",
+			"noSource": "Nenašla se žádná uživatelská data VS Code (Stable nebo Insiders), Cursor, Windsurf ani VSCodium.",
 			"notInstalled": "Rozšíření z {0}, která se nenainstalovala:\n{1}",
 			"nothing": "{0} nemá nic k importu.",
 			"recentlyOpened": "Naposledy otevřené",
@@ -309,6 +313,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: Die Erweiterungsstores, die gemeinsam durchsucht und in dieser Reihenfolge nach einer Erweiterung gefragt werden. Eine installierte Erweiterung wird nur aus dem Store aktualisiert, aus dem sie stammt. Die Stores des Produkts sind standardmäßig aufgeführt: Ein Eintrag mit der `id` eines dieser Stores ändert nur die angegebenen Felder, und `\"enabled\": false` schaltet ihn aus. Jeder andere Eintrag fügt einen Store hinzu und benötigt `type` und `url`. Verwenden Sie **Nach oben** und **Nach unten** in **Erweiterungen: Stores verwalten...**, um die Priorität festzulegen. Der erste aktivierte Store mit der angeforderten Erweiterung gewinnt. Stores des Produkts, die in dieser Liste fehlen, kommen zuerst.",
 			"window.appIcon": "RSCode: Das Aussehen des Symbols im Dock. Es folgt der hellen oder dunklen Darstellung des Systems; Finder und Launchpad behalten das Standardsymbol.",
+			"window.appIcon.midnight": "Ein heller Zauberstab mit Stern auf mitternachtsblauem Hintergrund.",
+			"window.appIcon.porcelain": "Ein dunkler Zauberstab mit Stern auf porzellanfarbenem Hintergrund.",
+			"window.appIcon.tangerine": "Ein schwarzer Zauberstab mit Stern auf mandarinenfarbenem Hintergrund.",
+			"window.appIcon.lavender": "Ein schwarzer Zauberstab mit Stern auf lavendelfarbenem Hintergrund.",
 			"window.appIcon.bars": "Drei schräge Balken mit Farbverlauf, eingerückt wie Codezeilen, auf schwarzem Hintergrund.",
 			"window.appIcon.barsCream": "Die drei Balken auf cremefarbenem Hintergrund, im dunklen Modus schwarz.",
 			"window.appIcon.default": "Das RSCode-Symbol: ein schräger Blockcursor mit zwei Augen auf orangefarbenem Hintergrund.",
@@ -445,10 +453,10 @@
 			"urlTaken": "Der Store „{0}“ hat diese URL."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Aus VS Code (Stable oder Insiders), Cursor oder VSCodium importieren...",
+			"command": "Aus VS Code (Stable oder Insiders), Cursor, Windsurf oder VSCodium importieren...",
 			"copyFailed": "{0} Fehler beim Kopieren aus {1}: {2}",
 			"done": "Aus {0} importiert: {1} Einstellungen, {2} Tastenkombinationen, {3} Codeausschnittdateien, {4} Einträge zum UI-Zustand, {5} zuletzt geöffnete Einträge; {6} Erweiterungen werden aus Open VSX oder andernfalls aus dem Erweiterungsordner von {0} installiert.",
-			"noSource": "Es wurden keine Benutzerdaten von VS Code (Stable oder Insiders), Cursor oder VSCodium gefunden.",
+			"noSource": "Es wurden keine Benutzerdaten von VS Code (Stable oder Insiders), Cursor, Windsurf oder VSCodium gefunden.",
 			"notInstalled": "Erweiterungen aus {0}, die nicht installiert wurden:\n{1}",
 			"nothing": "{0} enthält nichts zum Importieren.",
 			"recentlyOpened": "Zuletzt geöffnet",
@@ -615,6 +623,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: las tiendas de extensiones, en las que se busca a la vez y a las que se pide una extensión en este orden. Una extensión instalada solo se actualiza desde la tienda de la que procede. Las tiendas del producto aparecen de forma predeterminada: una entrada con el `id` de una de ellas cambia solo los campos que indica, y `\"enabled\": false` la desactiva. Cualquier otra entrada agrega una tienda y necesita `type` y `url`. Use **Subir** y **Bajar** en **Extensiones: Administrar tiendas...** para establecer la prioridad. Gana la primera tienda habilitada que tenga la extensión solicitada. Las tiendas del producto que se omiten en esta lista van primero.",
 			"window.appIcon": "RSCode: el aspecto del icono del Dock. Sigue la apariencia clara u oscura del sistema; Finder y Launchpad conservan el icono predeterminado.",
+			"window.appIcon.midnight": "Una varita clara con una estrella sobre un fondo azul medianoche.",
+			"window.appIcon.porcelain": "Una varita oscura con una estrella sobre un fondo porcelana.",
+			"window.appIcon.tangerine": "Una varita negra con una estrella sobre un fondo mandarina.",
+			"window.appIcon.lavender": "Una varita negra con una estrella sobre un fondo lavanda.",
 			"window.appIcon.bars": "Tres barras inclinadas con degradado, con sangría como líneas de código, sobre un fondo negro.",
 			"window.appIcon.barsCream": "Las tres barras sobre un fondo crema, negro en el modo oscuro.",
 			"window.appIcon.default": "El icono de RSCode: un cursor de bloque inclinado con dos ojos sobre un fondo naranja.",
@@ -751,10 +763,10 @@
 			"urlTaken": "La tienda \"{0}\" tiene esta URL."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Importar desde VS Code (Stable o Insiders), Cursor o VSCodium...",
+			"command": "Importar desde VS Code (Stable o Insiders), Cursor, Windsurf o VSCodium...",
 			"copyFailed": "{0} No se pudo copiar desde {1}: {2}",
 			"done": "Se importó desde {0}: {1} configuraciones, {2} métodos abreviados de teclado, {3} archivos de fragmentos de código, {4} entradas de estado de la interfaz de usuario, {5} entradas abiertas recientemente; se están instalando {6} extensiones desde Open VSX o, si no están, desde la carpeta de extensiones de {0}.",
-			"noSource": "No se encontraron datos de usuario de VS Code (Stable o Insiders), Cursor o VSCodium.",
+			"noSource": "No se encontraron datos de usuario de VS Code (Stable o Insiders), Cursor, Windsurf o VSCodium.",
 			"notInstalled": "Extensiones de {0} que no se instalaron:\n{1}",
 			"nothing": "{0} no tiene nada que importar.",
 			"recentlyOpened": "Abiertos recientemente",
@@ -921,6 +933,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode : les magasins d’extensions, recherchés ensemble et interrogés pour une extension dans cet ordre. Une extension installée n’est mise à jour que depuis le magasin d’où elle provient. Les magasins du produit sont listés par défaut : une entrée avec l’`id` de l’un d’eux ne change que les champs qu’elle nomme, et `\"enabled\": false` le désactive. Toute autre entrée ajoute un magasin et nécessite un `type` et une `url`. Utilisez **Monter** et **Descendre** dans **Extensions: Gérer les magasins...** pour définir la priorité. Le premier magasin activé qui contient l’extension demandée l’emporte. Les magasins du produit absents de cette liste viennent en premier.",
 			"window.appIcon": "RSCode : l’aspect de l’icône du Dock. Elle suit l’apparence claire ou sombre du système ; le Finder et le Launchpad gardent l’icône par défaut.",
+			"window.appIcon.midnight": "Une baguette claire et une étoile sur un fond bleu nuit.",
+			"window.appIcon.porcelain": "Une baguette sombre et une étoile sur un fond porcelaine.",
+			"window.appIcon.tangerine": "Une baguette noire et une étoile sur un fond mandarine.",
+			"window.appIcon.lavender": "Une baguette noire et une étoile sur un fond lavande.",
 			"window.appIcon.bars": "Trois barres inclinées en dégradé, en retrait comme des lignes de code, sur un fond noir.",
 			"window.appIcon.barsCream": "Les trois barres sur un fond crème, noir en mode sombre.",
 			"window.appIcon.default": "L’icône RSCode : un curseur bloc incliné avec deux yeux sur un fond orange.",
@@ -1057,10 +1073,10 @@
 			"urlTaken": "Le magasin « {0} » a cette URL."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Importer depuis VS Code (Stable ou Insiders), Cursor ou VSCodium...",
+			"command": "Importer depuis VS Code (Stable ou Insiders), Cursor, Windsurf ou VSCodium...",
 			"copyFailed": "{0} Échec de la copie depuis {1} : {2}",
 			"done": "Importé depuis {0} : {1} paramètres, {2} raccourcis clavier, {3} fichiers d’extraits, {4} entrées d’état de l’interface utilisateur, {5} entrées récemment ouvertes ; installation de {6} extensions depuis Open VSX, sinon depuis le dossier d’extensions de {0}.",
-			"noSource": "Aucune donnée utilisateur de VS Code (Stable ou Insiders), Cursor ou VSCodium n’a été trouvée.",
+			"noSource": "Aucune donnée utilisateur de VS Code (Stable ou Insiders), Cursor, Windsurf ou VSCodium n’a été trouvée.",
 			"notInstalled": "Extensions de {0} qui n’ont pas été installées :\n{1}",
 			"nothing": "{0} n’a rien à importer.",
 			"recentlyOpened": "Récemment ouverts",
@@ -1227,6 +1243,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: gli store delle estensioni, in cui si cerca contemporaneamente e a cui viene chiesta un'estensione in quest'ordine. Un'estensione installata si aggiorna solo dallo store da cui proviene. Gli store del prodotto sono elencati per impostazione predefinita: una voce con l'`id` di uno di essi modifica solo i campi che indica e `\"enabled\": false` lo disattiva. Qualsiasi altra voce aggiunge uno store e richiede `type` e `url`. Usare **Sposta su** e **Sposta giù** in **Estensioni: Gestisci store...** per impostare la priorità. Prevale il primo store abilitato che contiene l'estensione richiesta. Gli store del prodotto omessi da questo elenco vengono per primi.",
 			"window.appIcon": "RSCode: l'aspetto dell'icona nel Dock. Segue l'aspetto chiaro o scuro del sistema; il Finder e Launchpad mantengono l'icona predefinita.",
+			"window.appIcon.midnight": "Una bacchetta chiara con una stella su sfondo blu notte.",
+			"window.appIcon.porcelain": "Una bacchetta scura con una stella su sfondo porcellana.",
+			"window.appIcon.tangerine": "Una bacchetta nera con una stella su sfondo mandarino.",
+			"window.appIcon.lavender": "Una bacchetta nera con una stella su sfondo lavanda.",
 			"window.appIcon.bars": "Tre barre inclinate sfumate, rientrate come righe di codice, su sfondo nero.",
 			"window.appIcon.barsCream": "Le tre barre su sfondo crema, nero in modalità scura.",
 			"window.appIcon.default": "L'icona di RSCode: un cursore a blocco inclinato con due occhi su sfondo arancione.",
@@ -1363,10 +1383,10 @@
 			"urlTaken": "Lo store '{0}' ha questo URL."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Importa da VS Code (Stable o Insiders), Cursor o VSCodium...",
+			"command": "Importa da VS Code (Stable o Insiders), Cursor, Windsurf o VSCodium...",
 			"copyFailed": "{0} La copia da {1} non è riuscita: {2}",
 			"done": "Importazione da {0} completata: {1} impostazioni, {2} tasti di scelta rapida, {3} file di frammenti, {4} voci di stato dell'interfaccia utente, {5} voci aperte di recente; installazione di {6} estensioni da Open VSX, altrimenti dalla cartella delle estensioni di {0}.",
-			"noSource": "Non sono stati trovati dati utente di VS Code (Stable o Insiders), Cursor o VSCodium.",
+			"noSource": "Non sono stati trovati dati utente di VS Code (Stable o Insiders), Cursor, Windsurf o VSCodium.",
 			"notInstalled": "Estensioni di {0} che non sono state installate:\n{1}",
 			"nothing": "{0} non contiene nulla da importare.",
 			"recentlyOpened": "Aperti di recente",
@@ -1533,6 +1553,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: 拡張機能ストア。まとめて検索され、拡張機能はこの順序で問い合わせられます。インストール済みの拡張機能は、取得元のストアからのみ更新されます。製品のストアは既定で一覧に含まれています。そのいずれかの `id` を持つエントリは指定したフィールドだけを変更し、`\"enabled\": false` でオフになります。その他のエントリはストアを追加し、`type` と `url` が必要です。優先順位を設定するには、**拡張機能: ストアの管理...** の **上に移動** と **下に移動** を使用します。要求された拡張機能がある最初の有効なストアが使用されます。この一覧にない製品のストアは先頭になります。",
 			"window.appIcon": "RSCode: Dock アイコンの外観。システムのライトまたはダークの外観に従います。Finder と Launchpad では既定のアイコンのままです。",
+			"window.appIcon.midnight": "ミッドナイト ブルーの背景に、淡い色の杖と星。",
+			"window.appIcon.porcelain": "磁器のような白い背景に、暗い色の杖と星。",
+			"window.appIcon.tangerine": "タンジェリン色の背景に、黒い杖と星。",
+			"window.appIcon.lavender": "ラベンダー色の背景に、黒い杖と星。",
 			"window.appIcon.bars": "黒い背景に、コードの行のようにインデントされた 3 本の斜めのグラデーション バー。",
 			"window.appIcon.barsCream": "クリーム色の背景に 3 本のバー。ダーク モードでは背景が黒になります。",
 			"window.appIcon.default": "RSCode アイコン: オレンジ色の背景に、2 つの目が付いた斜めのブロック カーソル。",
@@ -1669,10 +1693,10 @@
 			"urlTaken": "ストア '{0}' がこの URL を使用しています。"
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "VS Code (Stable または Insiders)、Cursor、または VSCodium からインポート...",
+			"command": "VS Code (Stable または Insiders)、Cursor、Windsurf、または VSCodium からインポート...",
 			"copyFailed": "{0} {1} からのコピーに失敗しました: {2}",
 			"done": "{0} からインポートしました: 設定 {1} 個、キーボード ショートカット {2} 個、スニペット ファイル {3} 個、UI 状態エントリ {4} 個、最近開いた項目 {5} 個。{6} 個の拡張機能を Open VSX から、ない場合は {0} の拡張機能フォルダーからインストールしています。",
-			"noSource": "VS Code (Stable または Insiders)、Cursor、または VSCodium のユーザー データが見つかりませんでした。",
+			"noSource": "VS Code (Stable または Insiders)、Cursor、Windsurf、または VSCodium のユーザー データが見つかりませんでした。",
 			"notInstalled": "{0} の拡張機能のうち、インストールされなかったもの:\n{1}",
 			"nothing": "{0} にはインポートするものがありません。",
 			"recentlyOpened": "最近開いた項目",
@@ -1839,6 +1863,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: 함께 검색되고 이 순서대로 확장을 조회하는 확장 스토어입니다. 설치된 확장은 가져온 스토어에서만 업데이트됩니다. 제품의 스토어는 기본적으로 나열됩니다. 그중 하나의 `id`가 있는 항목은 지정한 필드만 변경하고, `\"enabled\": false`는 해당 스토어를 끕니다. 다른 항목은 스토어를 추가하며 `type`과 `url`이 필요합니다. 우선 순위를 설정하려면 **확장: 스토어 관리...**에서 **위로 이동**과 **아래로 이동**을 사용하세요. 요청한 확장이 있는 첫 번째 사용 가능한 스토어가 사용됩니다. 이 목록에서 생략된 제품 스토어는 맨 앞에 옵니다.",
 			"window.appIcon": "RSCode: Dock 아이콘의 모양입니다. 시스템의 밝은 모양 또는 어두운 모양을 따르며, Finder와 Launchpad는 기본 아이콘을 유지합니다.",
+			"window.appIcon.midnight": "미드나이트 블루 배경에 밝은 지팡이와 별입니다.",
+			"window.appIcon.porcelain": "도자기색 배경에 어두운 지팡이와 별입니다.",
+			"window.appIcon.tangerine": "귤색 배경에 검은색 지팡이와 별입니다.",
+			"window.appIcon.lavender": "라벤더색 배경에 검은색 지팡이와 별입니다.",
 			"window.appIcon.bars": "검은색 배경에 코드 줄처럼 들여쓴 기울어진 그라데이션 막대 세 개입니다.",
 			"window.appIcon.barsCream": "크림색 배경의 막대 세 개이며, 어두운 모드에서는 배경이 검은색입니다.",
 			"window.appIcon.default": "RSCode 아이콘: 주황색 배경에 두 눈이 있는 기울어진 블록 커서입니다.",
@@ -1975,10 +2003,10 @@
 			"urlTaken": "'{0}' 스토어가 이 URL을 사용합니다."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "VS Code(Stable 또는 Insiders), Cursor 또는 VSCodium에서 가져오기...",
+			"command": "VS Code(Stable 또는 Insiders), Cursor, Windsurf 또는 VSCodium에서 가져오기...",
 			"copyFailed": "{0} {1}에서 복사하지 못했습니다. {2}",
 			"done": "{0}에서 가져옴: 설정 {1}개, 바로 가기 키 {2}개, 코드 조각 파일 {3}개, UI 상태 항목 {4}개, 최근에 연 항목 {5}개. 확장 {6}개를 Open VSX에서 설치하고, 없으면 {0}의 확장 폴더에서 설치하는 중입니다.",
-			"noSource": "VS Code(Stable 또는 Insiders), Cursor 또는 VSCodium 사용자 데이터를 찾을 수 없습니다.",
+			"noSource": "VS Code(Stable 또는 Insiders), Cursor, Windsurf 또는 VSCodium 사용자 데이터를 찾을 수 없습니다.",
 			"notInstalled": "{0}의 확장 중 설치되지 않은 확장:\n{1}",
 			"nothing": "{0}에 가져올 항목이 없습니다.",
 			"recentlyOpened": "최근에 연 항목",
@@ -2145,6 +2173,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: magazyny rozszerzeń, przeszukiwane razem i pytane o rozszerzenie w tej kolejności. Zainstalowane rozszerzenie aktualizuje się tylko z magazynu, z którego pochodzi. Magazyny produktu są na liście domyślnie: wpis z `id` jednego z nich zmienia tylko podane pola, a `\"enabled\": false` go wyłącza. Każdy inny wpis dodaje magazyn i wymaga pól `type` i `url`. Aby ustawić priorytet, użyj poleceń **Przenieś w górę** i **Przenieś w dół** w **Rozszerzenia: Zarządzaj magazynami...**. Wygrywa pierwszy włączony magazyn, który ma żądane rozszerzenie. Magazyny produktu pominięte na tej liście są na początku.",
 			"window.appIcon": "RSCode: wygląd ikony w Docku. Dostosowuje się do jasnego lub ciemnego wyglądu systemu; Finder i Launchpad zachowują ikonę domyślną.",
+			"window.appIcon.midnight": "Jasna różdżka z gwiazdą na granatowym tle.",
+			"window.appIcon.porcelain": "Ciemna różdżka z gwiazdą na porcelanowym tle.",
+			"window.appIcon.tangerine": "Czarna różdżka z gwiazdą na mandarynkowym tle.",
+			"window.appIcon.lavender": "Czarna różdżka z gwiazdą na lawendowym tle.",
 			"window.appIcon.bars": "Trzy pochylone gradientowe paski z wcięciami jak wiersze kodu, na czarnym tle.",
 			"window.appIcon.barsCream": "Trzy paski na kremowym tle, czarnym w trybie ciemnym.",
 			"window.appIcon.default": "Ikona RSCode: pochylony kursor blokowy z dwojgiem oczu na pomarańczowym tle.",
@@ -2281,10 +2313,10 @@
 			"urlTaken": "Ten adres URL ma magazyn „{0}”."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Importuj z VS Code (wersji stabilnej lub Insiders), Cursor lub VSCodium...",
+			"command": "Importuj z VS Code (wersji stabilnej lub Insiders), Cursor, Windsurf lub VSCodium...",
 			"copyFailed": "{0} Nie można skopiować go z {1}: {2}",
 			"done": "Zaimportowano z {0}: ustawienia: {1}, skróty klawiaturowe: {2}, pliki fragmentów kodu: {3}, wpisy stanu interfejsu użytkownika: {4}, ostatnio otwierane: {5}; trwa instalowanie rozszerzeń ({6}) z Open VSX lub, gdy ich tam nie ma, z folderu rozszerzeń {0}.",
-			"noSource": "Nie znaleziono danych użytkownika VS Code (wersji stabilnej lub Insiders), Cursor ani VSCodium.",
+			"noSource": "Nie znaleziono danych użytkownika VS Code (wersji stabilnej lub Insiders), Cursor, Windsurf ani VSCodium.",
 			"notInstalled": "Rozszerzenia z {0}, które nie zostały zainstalowane:\n{1}",
 			"nothing": "{0} nie ma nic do zaimportowania.",
 			"recentlyOpened": "Ostatnio otwierane",
@@ -2451,6 +2483,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: as lojas de extensões, pesquisadas em conjunto e consultadas sobre uma extensão nesta ordem. Uma extensão instalada é atualizada somente pela loja de onde veio. As lojas do produto são listadas por padrão: uma entrada com o `id` de uma delas altera apenas os campos que indica, e `\"enabled\": false` a desativa. Qualquer outra entrada adiciona uma loja e precisa de `type` e `url`. Use **Mover para Cima** e **Mover para Baixo** em **Extensões: Gerenciar Lojas...** para definir a prioridade. Vence a primeira loja habilitada que tenha a extensão solicitada. As lojas do produto omitidas desta lista vêm primeiro.",
 			"window.appIcon": "RSCode: a aparência do ícone do Dock. Ele segue a aparência clara ou escura do sistema; o Finder e o Launchpad mantêm o ícone padrão.",
+			"window.appIcon.midnight": "Uma varinha clara com uma estrela sobre um fundo azul-meia-noite.",
+			"window.appIcon.porcelain": "Uma varinha escura com uma estrela sobre um fundo porcelana.",
+			"window.appIcon.tangerine": "Uma varinha preta com uma estrela sobre um fundo tangerina.",
+			"window.appIcon.lavender": "Uma varinha preta com uma estrela sobre um fundo lavanda.",
 			"window.appIcon.bars": "Três barras inclinadas em gradiente, recuadas como linhas de código, sobre um fundo preto.",
 			"window.appIcon.barsCream": "As três barras sobre um fundo creme, preto no modo escuro.",
 			"window.appIcon.default": "O ícone do RSCode: um cursor de bloco inclinado com dois olhos sobre um fundo laranja.",
@@ -2587,10 +2623,10 @@
 			"urlTaken": "A loja '{0}' tem esta URL."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Importar do VS Code (Stable ou Insiders), Cursor ou VSCodium...",
+			"command": "Importar do VS Code (Stable ou Insiders), Cursor, Windsurf ou VSCodium...",
 			"copyFailed": "{0} Falha ao copiá-la de {1}: {2}",
 			"done": "Importado do {0}: {1} configurações, {2} atalhos de teclado, {3} arquivos de snippets, {4} entradas de estado da interface do usuário, {5} entradas abertas recentemente; instalando {6} extensões do Open VSX ou, se não houver, da pasta de extensões do {0}.",
-			"noSource": "Nenhum dado de usuário do VS Code (Stable ou Insiders), Cursor ou VSCodium foi encontrado.",
+			"noSource": "Nenhum dado de usuário do VS Code (Stable ou Insiders), Cursor, Windsurf ou VSCodium foi encontrado.",
 			"notInstalled": "Extensões do {0} que não foram instaladas:\n{1}",
 			"nothing": "O {0} não tem nada para importar.",
 			"recentlyOpened": "Abertos Recentemente",
@@ -2757,6 +2793,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: магазины расширений, поиск по которым выполняется вместе и у которых расширение запрашивается в этом порядке. Установленное расширение обновляется только из того магазина, из которого оно получено. Магазины продукта указаны в списке по умолчанию: запись с `id` одного из них меняет только указанные поля, а `\"enabled\": false` отключает его. Любая другая запись добавляет магазин и требует `type` и `url`. Чтобы задать приоритет, используйте команды **Переместить вверх** и **Переместить вниз** в разделе **Расширения: Управление магазинами...**. Используется первый включенный магазин, в котором есть запрошенное расширение. Магазины продукта, не указанные в этом списке, идут первыми.",
 			"window.appIcon": "RSCode: вид значка в Dock. Он следует светлому или темному оформлению системы; Finder и Launchpad сохраняют значок по умолчанию.",
+			"window.appIcon.midnight": "Светлая палочка со звездой на темно-синем фоне.",
+			"window.appIcon.porcelain": "Темная палочка со звездой на фарфоровом фоне.",
+			"window.appIcon.tangerine": "Черная палочка со звездой на мандариновом фоне.",
+			"window.appIcon.lavender": "Черная палочка со звездой на лавандовом фоне.",
 			"window.appIcon.bars": "Три наклонные полосы с градиентом и отступами, как у строк кода, на черном фоне.",
 			"window.appIcon.barsCream": "Три полосы на кремовом фоне, черном в темном режиме.",
 			"window.appIcon.default": "Значок RSCode: наклонный блочный курсор с двумя глазами на оранжевом фоне.",
@@ -2893,10 +2933,10 @@
 			"urlTaken": "Этот URL-адрес у магазина \"{0}\"."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Импортировать из VS Code (Stable или Insiders), Cursor или VSCodium...",
+			"command": "Импортировать из VS Code (Stable или Insiders), Cursor, Windsurf или VSCodium...",
 			"copyFailed": "{0} Не удалось скопировать из {1}: {2}",
 			"done": "Импортировано из {0}: параметры: {1}, сочетания клавиш: {2}, файлы фрагментов кода: {3}, записи состояния пользовательского интерфейса: {4}, недавно открытые: {5}; устанавливаются расширения ({6}) из Open VSX, а при отсутствии там — из папки расширений {0}.",
-			"noSource": "Не найдены данные пользователя VS Code (Stable или Insiders), Cursor или VSCodium.",
+			"noSource": "Не найдены данные пользователя VS Code (Stable или Insiders), Cursor, Windsurf или VSCodium.",
 			"notInstalled": "Расширения из {0}, которые не были установлены:\n{1}",
 			"nothing": "В {0} нет ничего для импорта.",
 			"recentlyOpened": "Недавно открытые",
@@ -3063,6 +3103,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: Birlikte aranan ve bir uzantı için bu sırayla sorulan uzantı mağazaları. Yüklü bir uzantı yalnızca geldiği mağazadan güncelleştirilir. Ürünün mağazaları varsayılan olarak listelenir: bunlardan birinin `id` değerine sahip bir girdi yalnızca belirttiği alanları değiştirir ve `\"enabled\": false` onu kapatır. Diğer her girdi bir mağaza ekler ve `type` ile `url` gerektirir. Önceliği ayarlamak için **Uzantılar: Mağazaları Yönet...** içindeki **Yukarı Taşı** ve **Aşağı Taşı** komutlarını kullanın. İstenen uzantıya sahip ilk etkin mağaza kullanılır. Bu listede yer almayan ürün mağazaları önce gelir.",
 			"window.appIcon": "RSCode: Dock simgesinin görünümü. Sistemin açık veya koyu görünümünü izler; Finder ve Launchpad varsayılan simgeyi korur.",
+			"window.appIcon.midnight": "Gece mavisi arka plan üzerinde açık renkli bir asa ve yıldız.",
+			"window.appIcon.porcelain": "Porselen rengi arka plan üzerinde koyu bir asa ve yıldız.",
+			"window.appIcon.tangerine": "Mandalina rengi arka plan üzerinde siyah bir asa ve yıldız.",
+			"window.appIcon.lavender": "Lavanta rengi arka plan üzerinde siyah bir asa ve yıldız.",
 			"window.appIcon.bars": "Siyah arka plan üzerinde, kod satırları gibi girintili üç eğik gradyan çubuk.",
 			"window.appIcon.barsCream": "Krem rengi arka plan üzerinde üç çubuk; koyu modda arka plan siyahtır.",
 			"window.appIcon.default": "RSCode simgesi: turuncu arka plan üzerinde iki gözlü eğik bir blok imleç.",
@@ -3199,10 +3243,10 @@
 			"urlTaken": "'{0}' mağazası bu URL'ye sahip."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "VS Code (Stable veya Insiders), Cursor veya VSCodium'dan İçeri Aktar...",
+			"command": "VS Code (Stable veya Insiders), Cursor, Windsurf veya VSCodium'dan İçeri Aktar...",
 			"copyFailed": "{0} {1} konumundan kopyalanamadı: {2}",
 			"done": "{0} içinden aktarıldı: {1} ayar, {2} klavye kısayolu, {3} parçacık dosyası, {4} kullanıcı arabirimi durumu girdisi, {5} son açılan girdi; {6} uzantı Open VSX'ten, orada yoksa {0} uzantı klasöründen yükleniyor.",
-			"noSource": "VS Code (Stable veya Insiders), Cursor veya VSCodium kullanıcı verisi bulunamadı.",
+			"noSource": "VS Code (Stable veya Insiders), Cursor, Windsurf veya VSCodium kullanıcı verisi bulunamadı.",
 			"notInstalled": "{0} içindeki yüklenmeyen uzantılar:\n{1}",
 			"nothing": "{0} içinde içeri aktarılacak bir şey yok.",
 			"recentlyOpened": "Son Açılanlar",
@@ -3369,6 +3413,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: 扩展商店，会一起搜索，并按此顺序查询扩展。已安装的扩展仅从其来源商店更新。产品的商店默认列出: 具有其中某个 `id` 的条目只更改其指定的字段，`\"enabled\": false` 会将其关闭。任何其他条目都会添加一个商店，并需要 `type` 和 `url`。使用 **扩展: 管理商店...** 中的 **上移** 和 **下移** 设置优先级。使用第一个包含所请求扩展的已启用商店。此列表中省略的产品商店排在最前面。",
 			"window.appIcon": "RSCode: 程序坞图标的外观。它跟随系统的浅色或深色外观；访达和启动台保留默认图标。",
+			"window.appIcon.midnight": "午夜蓝背景上的浅色魔杖和星星。",
+			"window.appIcon.porcelain": "瓷白色背景上的深色魔杖和星星。",
+			"window.appIcon.tangerine": "橘色背景上的黑色魔杖和星星。",
+			"window.appIcon.lavender": "薰衣草色背景上的黑色魔杖和星星。",
 			"window.appIcon.bars": "黑色背景上三条倾斜的渐变条，像代码行一样缩进。",
 			"window.appIcon.barsCream": "奶油色背景上的三条渐变条，深色模式下背景为黑色。",
 			"window.appIcon.default": "RSCode 图标: 橙色背景上带有两只眼睛的倾斜块状光标。",
@@ -3505,10 +3553,10 @@
 			"urlTaken": "商店“{0}”使用此 URL。"
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "从 VS Code (Stable 或 Insiders)、Cursor 或 VSCodium 导入...",
+			"command": "从 VS Code (Stable 或 Insiders)、Cursor、Windsurf 或 VSCodium 导入...",
 			"copyFailed": "{0} 从 {1} 复制失败: {2}",
 			"done": "已从 {0} 导入: {1} 项设置、{2} 个键盘快捷方式、{3} 个代码片段文件、{4} 个 UI 状态条目、{5} 个最近打开的条目；正在从 Open VSX 安装 {6} 个扩展，如果没有，则从 {0} 的扩展文件夹安装。",
-			"noSource": "找不到 VS Code (Stable 或 Insiders)、Cursor 或 VSCodium 用户数据。",
+			"noSource": "找不到 VS Code (Stable 或 Insiders)、Cursor、Windsurf 或 VSCodium 用户数据。",
 			"notInstalled": "{0} 中未安装的扩展:\n{1}",
 			"nothing": "{0} 没有可导入的内容。",
 			"recentlyOpened": "最近打开",
@@ -3675,6 +3723,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "RSCode: 延伸模組市集，會一併搜尋，並依此順序查詢延伸模組。已安裝的延伸模組只會從其來源市集更新。產品的市集預設會列出: 具有其中某個 `id` 的項目只會變更其指定的欄位，`\"enabled\": false` 會將其關閉。任何其他項目都會新增一個市集，且需要 `type` 和 `url`。使用 **延伸模組: 管理市集...** 中的 **上移** 和 **下移** 設定優先順序。會使用第一個具有所要求延伸模組的已啟用市集。此清單中省略的產品市集會排在最前面。",
 			"window.appIcon": "RSCode: Dock 圖示的外觀。它會跟隨系統的淺色或深色外觀；Finder 和啟動台會保留預設圖示。",
+			"window.appIcon.midnight": "午夜藍背景上的淺色魔杖和星星。",
+			"window.appIcon.porcelain": "瓷白色背景上的深色魔杖和星星。",
+			"window.appIcon.tangerine": "橘色背景上的黑色魔杖和星星。",
+			"window.appIcon.lavender": "薰衣草色背景上的黑色魔杖和星星。",
 			"window.appIcon.bars": "黑色背景上三條傾斜的漸層長條，像程式碼行一樣縮排。",
 			"window.appIcon.barsCream": "奶油色背景上的三條長條，深色模式下背景為黑色。",
 			"window.appIcon.default": "RSCode 圖示: 橘色背景上有兩隻眼睛的傾斜區塊游標。",
@@ -3811,10 +3863,10 @@
 			"urlTaken": "市集 '{0}' 使用此 URL。"
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "從 VS Code (Stable 或 Insiders)、Cursor 或 VSCodium 匯入...",
+			"command": "從 VS Code (Stable 或 Insiders)、Cursor、Windsurf 或 VSCodium 匯入...",
 			"copyFailed": "{0} 從 {1} 複製失敗: {2}",
 			"done": "已從 {0} 匯入: {1} 項設定、{2} 個鍵盤快速鍵、{3} 個程式碼片段檔案、{4} 個 UI 狀態項目、{5} 個最近開啟的項目；正在從 Open VSX 安裝 {6} 個延伸模組，若沒有，則從 {0} 的延伸模組資料夾安裝。",
-			"noSource": "找不到 VS Code (Stable 或 Insiders)、Cursor 或 VSCodium 使用者資料。",
+			"noSource": "找不到 VS Code (Stable 或 Insiders)、Cursor、Windsurf 或 VSCodium 使用者資料。",
 			"notInstalled": "{0} 中未安裝的延伸模組:\n{1}",
 			"nothing": "{0} 沒有可匯入的內容。",
 			"recentlyOpened": "最近開啟的",

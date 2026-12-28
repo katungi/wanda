@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result};
 use block2::RcBlock;
 use gpui::{
     AtlasTextureId, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath, PrimitiveBatch,
-    ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
+    ScaledPixels, Scene, Size, SurfaceContent, quad_depth, quad_depth_scale, size,
 };
 #[cfg(any(test, feature = "headless-renderer"))]
 use image::RgbaImage;
@@ -147,6 +147,7 @@ pub struct MetalRenderer {
     pub(crate) polychrome_sprites_pipeline_state:
         Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    aurora_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     native_views_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     pub(crate) depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
@@ -358,6 +359,15 @@ impl MetalRenderer {
             MTLPixelFormat::BGRA8Unorm,
             true,
         )?;
+        let aurora_pipeline_state = build_pipeline_state(
+            &device,
+            &library,
+            "aurora",
+            "aurora_vertex",
+            "aurora_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+            true,
+        )?;
         let native_views_pipeline_state = build_pipeline_state(
             &device,
             &library,
@@ -414,6 +424,7 @@ impl MetalRenderer {
             monochrome_sprites_pipeline_state,
             polychrome_sprites_pipeline_state,
             surfaces_pipeline_state,
+            aurora_pipeline_state,
             native_views_pipeline_state,
             depth_write_state,
             depth_test_state,
@@ -1241,7 +1252,19 @@ impl MetalRenderer {
         }
 
         for (index, surface) in surfaces.iter().enumerate() {
-            let image_buffer = &surface.image_buffer;
+            let image_buffer = match &surface.content {
+                SurfaceContent::Image(image_buffer) => image_buffer,
+                SurfaceContent::Aurora(aurora) => {
+                    crate::fast::aurora::draw(
+                        command_encoder,
+                        &self.aurora_pipeline_state,
+                        aurora,
+                        first_surface + index,
+                    );
+                    command_encoder.setRenderPipelineState(&self.surfaces_pipeline_state);
+                    continue;
+                }
+            };
             let texture_size = size(
                 DevicePixels::from(CVPixelBufferGetWidth(image_buffer) as i32),
                 DevicePixels::from(CVPixelBufferGetHeight(image_buffer) as i32),
@@ -1670,11 +1693,12 @@ pub(crate) enum SpriteInputIndex {
 }
 
 #[repr(C)]
-enum SurfaceInputIndex {
+pub(crate) enum SurfaceInputIndex {
     Surfaces = 2,
     TextureSize = 3,
     YTexture = 4,
     CbCrTexture = 5,
+    Aurora = 6,
 }
 
 #[repr(C)]
@@ -1899,12 +1923,11 @@ mod tests {
             size: size(ScaledPixels(16.0), ScaledPixels(16.0)),
         };
         let mut scene = Scene::default();
-        scene.insert_primitive(PaintSurface {
-            order: 0,
+        scene.insert_primitive(PaintSurface::new(
             bounds,
-            content_mask: ContentMask { bounds },
-            image_buffer: image_buffer.clone(),
-        });
+            ContentMask { bounds },
+            SurfaceContent::Image(image_buffer.clone()),
+        ));
         drop(image_buffer);
         scene.finish();
 

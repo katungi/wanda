@@ -88,7 +88,9 @@ mod user_data_profile;
 mod profiles_editor_view;
 mod icon_label;
 mod icon_select_box;
+mod onboarding;
 mod settings_import;
+pub(crate) use settings_import::import_sources;
 pub use profiles_editor_view::NEW_WINDOW_PROFILE_SETTING;
 mod explorer_find;
 mod explorer_keyboard;
@@ -418,6 +420,8 @@ pub struct Workbench {
     extension_locks: extension_locks::ExtensionLocks,
     /// The start of the host `stop_extension_host` last stopped, whose exit is expected.
     pub(crate) extension_host_stopped: Option<u32>,
+    /// Why the window's current host did not start or lost its session.
+    pub(crate) extension_host_failure: Option<String>,
     /// The recent crashes of the window's extension hosts, which limit the automatic restarts.
     extension_host_crashes: extension_host_restart::CrashTracker,
     /// How `open_window` runs this window's hosts; `None` in a workbench a test builds, whose restart starts no host.
@@ -702,6 +706,8 @@ pub struct Workbench {
     recently_opened: crate::recently_opened::RecentlyOpened,
     /// Custom dialogs, the shown one first.
     dialogs: Vec<dialog_view::ShownDialog>,
+    /// Wanda's onboarding while it has the window.
+    onboarding: Option<gpui::Entity<crate::onboarding::Onboarding>>,
     lifecycle: lifecycle::Lifecycle,
     text_file_editor_tracker: text_file_editor_tracker::TextFileEditorTracker,
     banner: banner::Banner,
@@ -728,6 +734,9 @@ pub struct Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.is_covered(cx) {
+            return self.covered_view(window, cx);
+        }
         // The window follows the theme's glass: a customization or the theme picker can turn it on or off after the
         // window opened, and only render has the window at hand.
         let glass = self.theme.glass();
@@ -863,6 +872,7 @@ impl Render for Workbench {
             .children(action_widget.map(webview_panels::over_webviews))
             // Above the editor's deferred content widgets (priority 1), as the debug hover's eye button's "Click to expand".
             .children(hover.map(|hover| gpui::deferred(hover).with_priority(2)))
+            .children(self.onboarding_layer())
             .child(self.cross_window_drag(cx))
             .on_modifiers_changed(cx.listener(|workbench, event: &gpui::ModifiersChangedEvent, window, cx| {
                 workbench.keybinding_modifiers_changed(event.modifiers, cx);
@@ -892,6 +902,7 @@ impl Render for Workbench {
             }))
             // style.css: .macos-tahoe windows round 16px, older macOS 10px.
             .when_some(window_border, |root, border| root.child(div().absolute().inset_0().border_1().rounded(px(if is_tahoe_or_newer() { 16. } else { 10. })).border_color(border)))
+            .into_any_element()
     }
 }
 
@@ -933,6 +944,7 @@ impl Workbench {
             extension_host_starts: 0,
             extension_locks: Default::default(),
             extension_host_stopped: None,
+            extension_host_failure: None,
             extension_host_crashes: Default::default(),
             host_launch: None,
             proposed_api: exthost::proposed_api::ProposedApi::unbuilt(),
@@ -1139,6 +1151,7 @@ impl Workbench {
             shared_storage: Arc::new(Mutex::new(Storage::in_memory())),
             recently_opened: Default::default(),
             dialogs: Vec::new(),
+            onboarding: None,
             lifecycle: Default::default(),
             text_file_editor_tracker: Default::default(),
             debug: Default::default(),
@@ -1294,6 +1307,7 @@ impl Workbench {
         workbench.register_user_data_profile_commands();
         workbench.register_profiles_editor_commands();
         workbench.register_settings_import_commands();
+        workbench.register_onboarding_commands();
         workbench.register_workspace_trust_commands();
         workbench.register_workspace_trust_editor_commands();
         workbench.register_appearance_customization_commands();
@@ -1553,7 +1567,7 @@ impl Workbench {
     }
 
     /// No color resolves to transparent, as an unset CSS variable does.
-    fn color(&self, key: &str) -> Rgba {
+    pub(crate) fn color(&self, key: &str) -> Rgba {
         self.part_color(key).unwrap_or(transparent_black().into())
     }
 
@@ -2726,13 +2740,13 @@ fn show_command_center_context_menu(workbench: &mut Workbench, event: &MouseDown
 
 /// platform.ts `isTahoeOrNewer`: Darwin 25 is macOS 26.
 #[cfg(target_os = "macos")]
-fn is_tahoe_or_newer() -> bool {
+pub(crate) fn is_tahoe_or_newer() -> bool {
     static TAHOE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion >= 26);
     *TAHOE
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-fn is_tahoe_or_newer() -> bool {
+pub(crate) fn is_tahoe_or_newer() -> bool {
     false
 }
 

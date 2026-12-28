@@ -20,7 +20,10 @@
 		"workspace"
 	],
 	"activationEvents": [
-		"onStartupFinished"
+		"onStartupFinished",
+		"onCommand:wanda.agents.detect",
+		"onCommand:wanda.agents.choose",
+		"onCommand:wanda.agents.run"
 	],
 	"capabilities": {
 		"untrustedWorkspaces": {

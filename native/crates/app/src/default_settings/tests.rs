@@ -169,5 +169,5 @@ fn the_port_s_own_settings_are_described_in_the_display_language() {
         assert_eq!(setting.description.join("\n"), gaps["rscode/configuration"][key].as_str().unwrap());
     }
     let options = super::parse_setting("window.appIcon", registry.property("window.appIcon").unwrap(), Target::UserLocal).unwrap().enum_descriptions.unwrap();
-    assert_eq!(options[1], "Trzy pochylone gradientowe paski z wcięciami jak wiersze kodu, na czarnym tle.");
+    assert_eq!(options[5], "Trzy pochylone gradientowe paski z wcięciami jak wiersze kodu, na czarnym tle.");
 }

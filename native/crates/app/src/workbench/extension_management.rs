@@ -2,7 +2,9 @@
 //! notification after a VSIX install, and the contributions the workbench reads again once the host runs the change.
 
 use crate::nls::localize_key;
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use config::configuration::Overrides;
@@ -505,6 +507,11 @@ impl Workbench {
     /// `requestPublisherTrust` dialog for all their publishers, then `installFromGallery` one at a time with the
     /// progress in a notification. Answers the ids that did not install, each with why.
     pub(crate) fn install_gallery_extensions(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Task<Vec<(String, String)>> {
+        self.install_gallery_extensions_counting(ids, Rc::default(), window, cx)
+    }
+
+    /// The same, with the number of the installed ones in `done` along the way.
+    pub(super) fn install_gallery_extensions_counting(&mut self, ids: Vec<String>, done: Rc<Cell<usize>>, window: &mut Window, cx: &mut Context<Self>) -> Task<Vec<(String, String)>> {
         let stores = self.stores.clone();
         let infos: Vec<ExtensionInfo> = ids.iter().map(|id| ExtensionInfo { id: id.clone(), ..ExtensionInfo::default() }).collect();
         let lookup = cx.background_executor().spawn(async move { stores.get_extensions(&infos, false) });
@@ -549,8 +556,9 @@ impl Workbench {
                         Ok(Outcome::Pending(pending)) => pending.await.unwrap_or(Ok(Value::Null)),
                         Err(_) => return failed,
                     };
-                    if let Err(error) = result {
-                        failed.push((extension.id.clone(), error["message"].as_str().unwrap_or_default().to_owned()));
+                    match result {
+                        Ok(_) => done.set(done.get() + 1),
+                        Err(error) => failed.push((extension.id.clone(), error["message"].as_str().unwrap_or_default().to_owned())),
                     }
                 }
             }

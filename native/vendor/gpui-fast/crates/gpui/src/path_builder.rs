@@ -429,6 +429,14 @@ impl Path {
         }
     }
 
+    /// The bounds of the filled shape. Its curves are monotone, so their ends are the extremes.
+    pub fn bounds(&self) -> crate::Bounds<crate::Pixels> {
+        let ends = || self.curves.iter().flat_map(|curve| [curve.p0, curve.p1]);
+        let least = |axis: fn(Point<f32>) -> f32| crate::px(ends().map(axis).reduce(f32::min).unwrap_or(0.));
+        let most = |axis: fn(Point<f32>) -> f32| crate::px(ends().map(axis).reduce(f32::max).unwrap_or(0.));
+        crate::Bounds::from_corners(crate::point(least(|p| p.x), least(|p| p.y)), crate::point(most(|p| p.x), most(|p| p.y)))
+    }
+
     pub(crate) fn even_odd(&self) -> bool {
         self.even_odd
     }

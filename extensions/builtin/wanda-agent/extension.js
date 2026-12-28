@@ -12,9 +12,13 @@ function activate(context) {
 	command('wanda.addToChat', () => chat.addSelection());
 	command('wanda.onboarding', () => onboarding.show());
 	command('wanda.restartAgents', () => chat.connections.dispose());
-	if (!context.globalState.get('onboarded')) {
-		onboarding.show();
-	}
+	// The editor's own onboarding (native/crates/app/src/onboarding/agents.rs) asks and chooses with these.
+	command('wanda.agents.detect', () => chat.refreshAgents());
+	command('wanda.agents.choose', choice => chat.choose(choice));
+	command('wanda.agents.run', ({ id, login }) => {
+		const agent = chat.agent(id);
+		chat.runInTerminal(login ? agent?.login : agent?.install);
+	});
 }
 
 module.exports = { activate };

@@ -6293,18 +6293,22 @@ impl Window {
         bounds: Bounds<Pixels>,
         image_buffer: CFRetained<CVPixelBuffer>,
     ) {
+        self.paint_surface_content(bounds, crate::fast::aurora::SurfaceContent::Image(image_buffer));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub(crate) fn paint_surface_content(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        content: crate::fast::aurora::SurfaceContent,
+    ) {
         use crate::PaintSurface;
 
         self.invalidator.debug_assert_paint();
 
         let bounds = self.snap_bounds(bounds);
         let content_mask = self.snapped_content_mask();
-        self.next_frame.scene.insert_primitive(PaintSurface {
-            order: 0,
-            bounds,
-            content_mask,
-            image_buffer,
-        });
+        self.next_frame.scene.insert_primitive(PaintSurface::new(bounds, content_mask, content));
     }
 
     /// Removes an image from the sprite atlas.

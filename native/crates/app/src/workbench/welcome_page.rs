@@ -451,7 +451,7 @@ impl Workbench {
     }
 
     /// Opens the Welcome page, or activates it; as the startup page and Help > Welcome open it, as a preview.
-    fn open_welcome_page(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_welcome_page(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_walkthroughs(window);
         let path = PathBuf::from(GETTING_STARTED_PATH);
         // editorGroupFinder.ts `handleModalEditorPart`: the page opens in the main part and closes the modal.

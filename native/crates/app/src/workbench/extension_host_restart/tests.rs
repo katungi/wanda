@@ -146,6 +146,17 @@ fn a_host_that_never_started_leaves_an_extension_development_window_open(cx: &mu
     assert_eq!(ended, Ok(Some(())), "the session thread ended without sending its line");
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 1, "the failed start closed the window");
+    assert!(workbench.read_with(cx, |workbench, _| workbench.extension_host_failure.is_some()), "the reason is kept");
+    let (opened, host_opened) = std::sync::mpsc::channel();
+    workbench.update_in(cx, |workbench, window, cx| {
+        workbench.host_launch = Some(HostLaunch { process: HostProcess::Silent(opened), user_data: dir.join("user-data") });
+        workbench.restart_failed_extension_host(window, cx);
+    });
+    let (_, peer) = host_opened.recv_timeout(Duration::from_secs(10)).expect("a failed host is started again");
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.extension_host_failure.clone()), None);
+    workbench.update_in(cx, |workbench, window, cx| workbench.restart_failed_extension_host(window, cx));
+    assert_eq!(workbench.read_with(cx, |workbench, _| workbench.extension_host_starts), 2, "a host that runs is left alone");
+    drop(peer);
     let _ = std::fs::remove_dir_all(dir);
 }
 

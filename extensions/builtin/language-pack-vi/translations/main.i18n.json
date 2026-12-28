@@ -10,6 +10,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "Wanda: các cửa hàng tiện ích mở rộng, được tìm kiếm cùng nhau và được hỏi về một tiện ích mở rộng theo thứ tự này. Tiện ích mở rộng đã cài đặt chỉ cập nhật từ cửa hàng nơi nó được lấy về. Các cửa hàng của sản phẩm được liệt kê theo mặc định: một mục có `id` của một trong số đó chỉ thay đổi các trường được nêu, và `\"enabled\": false` sẽ tắt cửa hàng đó. Mọi mục khác thêm một cửa hàng và cần có `type` và `url`. Dùng **Di chuyển lên** và **Di chuyển xuống** trong **Tiện ích mở rộng: Quản lý cửa hàng...** để đặt mức ưu tiên. Cửa hàng đầu tiên được bật có tiện ích mở rộng được yêu cầu sẽ được dùng. Các cửa hàng của sản phẩm không có trong danh sách này đứng đầu.",
 			"window.appIcon": "Wanda: giao diện của biểu tượng trên Dock. Biểu tượng theo giao diện sáng hoặc tối của hệ thống; Finder và Launchpad giữ biểu tượng mặc định.",
+			"window.appIcon.midnight": "Đũa phép và ngôi sao sáng màu trên nền xanh nửa đêm.",
+			"window.appIcon.porcelain": "Đũa phép và ngôi sao tối màu trên nền trắng sứ.",
+			"window.appIcon.tangerine": "Đũa phép và ngôi sao màu đen trên nền cam quýt.",
+			"window.appIcon.lavender": "Đũa phép và ngôi sao màu đen trên nền tím oải hương.",
 			"window.appIcon.bars": "Đũa phép trên nền đen.",
 			"window.appIcon.barsCream": "Đũa phép xanh lá trên nền màu kem, nền nâu đậm ở chế độ tối.",
 			"window.appIcon.default": "Biểu tượng Wanda: đũa phép và các ngôi sao trên nền xanh lá.",
@@ -146,10 +150,10 @@
 			"urlTaken": "Cửa hàng '{0}' có URL này."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Nhập từ VS Code (Stable hoặc Insiders), Cursor hoặc VSCodium...",
+			"command": "Nhập từ VS Code (Stable hoặc Insiders), Cursor, Windsurf hoặc VSCodium...",
 			"copyFailed": "{0} Sao chép từ {1} không thành công: {2}",
 			"done": "Đã nhập từ {0}: {1} cài đặt, {2} phím tắt, {3} tệp đoạn mã, {4} mục trạng thái giao diện, {5} mục mở gần đây; đang cài đặt {6} tiện ích mở rộng từ Open VSX, nếu không có thì từ thư mục tiện ích mở rộng của {0}.",
-			"noSource": "Không tìm thấy dữ liệu người dùng của VS Code (Stable hoặc Insiders), Cursor hoặc VSCodium.",
+			"noSource": "Không tìm thấy dữ liệu người dùng của VS Code (Stable hoặc Insiders), Cursor, Windsurf hoặc VSCodium.",
 			"notInstalled": "Các tiện ích mở rộng từ {0} chưa được cài đặt:\n{1}",
 			"nothing": "{0} không có gì để nhập.",
 			"recentlyOpened": "Mở gần đây",

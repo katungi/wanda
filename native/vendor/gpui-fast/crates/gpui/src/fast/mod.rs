@@ -17,6 +17,8 @@
 pub(crate) mod a11y;
 pub(crate) mod animated_image;
 pub(crate) mod app_borrow;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod aurora;
 pub(crate) mod backdrop;
 pub(crate) mod beyond_window;
 pub(crate) mod bidi_wrap;

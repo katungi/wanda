@@ -1,0 +1,332 @@
+//! "Who do you code with?": the agents the bundled extension found, and which of them Wanda offers.
+//!
+//! Looking only asks an installed agent's own command line whether it is signed in. What installs an agent or signs in
+//! runs in a terminal the user sees, once the setup is over, and only when they asked for it here.
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px, svg};
+use serde_json::{Value, json};
+
+use super::import::note;
+use super::palette::rgba;
+use super::sound::Cue;
+use super::view::{page, risen, text};
+use super::{Onboarding, Touch};
+use crate::commands::Outcome;
+
+const DETECT: &str = "wanda.agents.detect";
+const CHOOSE: &str = "wanda.agents.choose";
+pub const RUN: &str = "wanda.agents.run";
+/// The extension host starts while the launch plays.
+const ATTEMPTS: usize = 60;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Readiness {
+    Ready,
+    NeedsSignIn,
+    NeedsUpdate,
+    NotInstalled,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    pub plan: String,
+    pub account: Option<String>,
+    install: Option<String>,
+    login: Option<String>,
+    pub readiness: Readiness,
+}
+
+impl Agent {
+    /// One entry of `agents.js` `detect`.
+    fn from_json(value: &Value) -> Option<Agent> {
+        let string = |key: &str| value[key].as_str().map(str::to_owned);
+        let readiness = match () {
+            _ if value["installed"] != json!(true) => Readiness::NotInstalled,
+            _ if value["outdated"] == json!(true) => Readiness::NeedsUpdate,
+            _ if value["signedIn"] == json!(false) => Readiness::NeedsSignIn,
+            _ => Readiness::Ready,
+        };
+        Some(Agent { id: string("id")?, name: string("name")?, plan: string("plan").unwrap_or_default(), account: string("account"), install: string("install"), login: string("login"), readiness })
+    }
+
+    /// The command that makes it ready.
+    fn remedy(&self) -> Option<&str> {
+        match self.readiness {
+            Readiness::Ready => None,
+            Readiness::NeedsSignIn => self.login.as_deref(),
+            Readiness::NeedsUpdate | Readiness::NotInstalled => self.install.as_deref(),
+        }
+    }
+}
+
+/// The agents the user wants, and the one a new chat starts with.
+#[derive(Debug, Default, PartialEq)]
+pub struct Selection {
+    pub chosen: BTreeSet<String>,
+    pub default: Option<String>,
+}
+
+impl Selection {
+    fn toggle(&mut self, id: &str) {
+        if !self.chosen.remove(id) {
+            self.chosen.insert(id.to_owned());
+            self.default.get_or_insert_with(|| id.to_owned());
+        } else if self.default.as_deref() == Some(id) {
+            self.default = self.chosen.first().cloned();
+        }
+    }
+
+    fn make_default(&mut self, id: &str) {
+        self.chosen.insert(id.to_owned());
+        self.default = Some(id.to_owned());
+    }
+}
+
+pub struct Agents {
+    found: Option<Vec<Agent>>,
+    looking: bool,
+    failed: bool,
+    /// Why the extension host, which looks, does not run.
+    failure: Option<SharedString>,
+    selection: Selection,
+    /// The user was here, so what is selected is their choice.
+    seen: bool,
+}
+
+impl Agents {
+    pub fn new() -> Self {
+        Self { found: None, looking: false, failed: false, failure: None, selection: Selection::default(), seen: false }
+    }
+
+    /// The name of the agent new chats start with.
+    pub fn default_name(&self) -> Option<&str> {
+        let default = self.selection.default.as_ref()?;
+        self.found.iter().flatten().find(|agent| agent.id == *default).map(|agent| agent.name.as_str())
+    }
+
+    fn take(&mut self, found: Vec<Agent>) {
+        self.selection.chosen = found.iter().filter(|agent| agent.readiness == Readiness::Ready).map(|agent| agent.id.clone()).collect();
+        self.selection.default = found.iter().find(|agent| agent.readiness == Readiness::Ready).map(|agent| agent.id.clone());
+        self.found = Some(found);
+    }
+
+    /// The chosen agents that are not ready, for a terminal each: the arguments of [`RUN`].
+    pub fn left_to_run(&self) -> Vec<Value> {
+        let agents = self.found.iter().flatten().filter(|agent| self.seen && self.selection.chosen.contains(&agent.id) && agent.remedy().is_some());
+        agents.map(|agent| json!({ "id": agent.id, "login": agent.readiness == Readiness::NeedsSignIn })).collect()
+    }
+}
+
+impl Onboarding {
+    /// Asks the agent extension, as soon as it runs, which agents are on this computer.
+    pub(super) fn detect_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agents.looking || self.agents.found.is_some() || cfg!(test) {
+            return;
+        }
+        (self.agents.looking, self.agents.failed, self.agents.failure) = (true, false, None);
+        let workbench = self.workbench.clone();
+        cx.spawn_in(window, async move |onboarding, cx| {
+            let (mut found, mut failure) = (None, None);
+            for _ in 0..ATTEMPTS {
+                // Without a host nothing answers, however often it is asked.
+                failure = workbench.read_with(cx, |workbench, _| workbench.extension_host_failure.clone()).ok().flatten();
+                if failure.is_some() {
+                    break;
+                }
+                let Ok(outcome) = workbench.update_in(cx, |workbench, window, cx| workbench.execute_command(DETECT, Vec::new(), window, cx)) else { return };
+                let result = match outcome {
+                    Outcome::Ready(result) => result,
+                    Outcome::Pending(reply) => reply.await.unwrap_or(Err(Value::Null)),
+                };
+                if let Ok(Value::Array(agents)) = result {
+                    found = Some(agents.iter().filter_map(Agent::from_json).collect::<Vec<_>>());
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+            }
+            let _ = onboarding.update(cx, |onboarding, cx| {
+                onboarding.agents.looking = false;
+                match found {
+                    Some(found) => onboarding.agents.take(found),
+                    None => (onboarding.agents.failed, onboarding.agents.failure) = (true, failure.map(SharedString::from)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn activate_agent(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if id == "retry" {
+            let _ = self.workbench.update(cx, |workbench, cx| workbench.restart_failed_extension_host(window, cx));
+            return self.detect_agents(window, cx);
+        }
+        self.sound.play(Cue::Select);
+        match id.strip_prefix("default-") {
+            Some(id) => self.agents.selection.make_default(id),
+            None => self.agents.selection.toggle(id),
+        }
+    }
+
+    /// Hands the choice to the agent extension.
+    pub(super) fn finish_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.agents.seen || self.agents.found.is_none() {
+            return;
+        }
+        let arguments = json!({ "default": self.agents.selection.default, "selected": self.agents.selection.chosen });
+        let _ = self.workbench.update(cx, |workbench, cx| drop(workbench.execute_command(CHOOSE, vec![arguments], window, cx)));
+    }
+
+    /// What the user asked for that takes a terminal.
+    pub fn terminal_work(&self) -> Vec<Value> {
+        self.agents.left_to_run()
+    }
+
+    /// The agent's mark from the extension that knows it.
+    fn agent_mark(&self, id: &str, size: f32, cx: &Context<Self>) -> AnyElement {
+        let color = rgba(self.palette(self.clock.now()).text, 0.95);
+        let path = self.workbench.upgrade().and_then(|workbench| {
+            let extension = workbench.read(cx).extensions.iter().find(|extension| extension.id.eq_ignore_ascii_case("wanda.wanda-agent"))?.location.join(format!("media/agents/{id}.svg"));
+            Some(extension)
+        });
+        match path.filter(|_| !id.starts_with("custom:")) {
+            Some(path) => svg().external_path(path.to_string_lossy().into_owned()).flex_none().size(px(size)).text_color(color).into_any_element(),
+            None => self.glyph("terminal", size, color).into_any_element(),
+        }
+    }
+
+    pub(super) fn agent_selection(&mut self, now: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.agents.seen = true;
+        let height: f32 = window.viewport_size().height.into();
+        let title = self.step_title(text("whoWith", "Who do you code with?"), text("chooseAgents", "Choose the agents you'd like to use with Wanda."), now, window);
+        let palette = self.palette(now);
+        let content = match self.agents.found.clone() {
+            Some(agents) => self.agent_cards(&agents, now, cx),
+            None if self.agents.failed => {
+                let reason = self.agents.failure.clone().map(|reason| note(reason, rgba(palette.muted, 0.6)));
+                let retry = self.quiet_button("agent-retry", text("retry", "Look again"), cx);
+                div().h(px(200.)).flex().flex_col().items_center().justify_center().gap(px(10.)).child(note(text("agentsFailed", "Wanda could not look for agents right now. You can choose them later in the chat."), rgba(palette.muted, 0.8))).children(reason).child(retry)
+            }
+            None => div().h(px(200.)).flex().items_center().child(note(text("lookingForAgents", "Looking for your agents…"), rgba(palette.muted, 0.7))),
+        };
+        let button = self.primary_button(text("continue", "Continue →"), cx);
+        page(height).child(title).child(risen(content, self.element_motion(2, now))).child(risen(button, self.element_motion(3, now))).into_any_element()
+    }
+
+    fn agent_cards(&mut self, agents: &[Agent], now: f32, cx: &mut Context<Self>) -> Div {
+        let palette = self.palette(now);
+        let mut cards = Vec::new();
+        for agent in agents {
+            let id = SharedString::from(format!("agent-{}", agent.id));
+            let chosen = self.agents.selection.chosen.contains(&agent.id);
+            let is_default = self.agents.selection.default.as_ref() == Some(&agent.id);
+            let mark = self.agent_mark(&agent.id, 24., cx);
+            let state = match (agent.readiness, chosen) {
+                (Readiness::Ready, _) => agent.account.clone().map_or_else(|| text("ready", "Ready to use"), |account| crate::nls::localize_args("rscode/workbench/onboarding#readyWith", "Ready to use · {0}", &[&account]).into()),
+                (Readiness::NeedsSignIn, false) => text("needsSignIn", "Needs you to sign in"),
+                (Readiness::NeedsSignIn, true) => text("willSignIn", "Signs in after setup"),
+                (Readiness::NeedsUpdate, false) => text("needsUpdate", "Needs an update"),
+                (Readiness::NeedsUpdate, true) => text("willUpdate", "Updates after setup"),
+                (Readiness::NotInstalled, false) => text("notInstalled", "Not installed"),
+                (Readiness::NotInstalled, true) => text("willInstall", "Installs after setup"),
+            };
+            let ready = agent.readiness == Readiness::Ready;
+            let dot = div().size(px(6.)).rounded(px(3.)).flex_none().bg(rgba(palette.text, if ready { 0.95 } else { 0.3 }));
+            let check = self.touch(Touch::Chosen, &id).value(now);
+            let card = self.card(id, agent.name.clone().into(), chosen, now, cx);
+            let card = card.w(px(228.)).h(px(66.)).px(px(14.)).flex().items_center().gap(px(12.)).child(mark).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(agent.name.clone()))
+                    .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(rgba(palette.muted, 0.72)).child(dot).child(div().truncate().child(state))),
+            );
+            let card = card.child(self.glyph("check", 16., rgba(palette.text, check)));
+            // The star of the one new chats start with; a press on another chosen one makes it that.
+            let star = chosen.then(|| {
+                let id = SharedString::from(format!("agent-default-{}", agent.id));
+                let hover = self.touch(Touch::Hover, &id).value(now);
+                let star = self.glyph(if is_default { "star-full" } else { "star-empty" }, 13., rgba(palette.text, if is_default { 1. } else { 0.4 + 0.5 * hover }));
+                let label = crate::nls::localize_args("rscode/workbench/onboarding#makeDefault", "Start new chats with {0}", &[&agent.name]);
+                self.pressable(id, label, cx).occlude().absolute().right(px(5.)).top(px(5.)).size(px(20.)).flex().items_center().justify_center().rounded(px(6.)).child(star)
+            });
+            cards.push(div().relative().child(card).children(star));
+        }
+        let selection = &self.agents.selection;
+        let remedies: Vec<&str> = agents.iter().filter(|agent| selection.chosen.contains(&agent.id)).filter_map(Agent::remedy).collect();
+        let default = agents.iter().find(|agent| Some(&agent.id) == selection.default.as_ref()).map(|agent| agent.name.as_str());
+        let line = match (remedies.is_empty(), default) {
+            (false, _) => crate::nls::localize_args("rscode/workbench/onboarding#terminalWork", "When setup is done, Wanda opens a terminal and runs: {0}", &[&remedies.join("  ·  ")]).into(),
+            (true, Some(name)) => crate::nls::localize_args("rscode/workbench/onboarding#startsWith", "New chats start with {0}. The star changes that.", &[name]).into(),
+            (true, None) => text("noAgents", "No agents is fine too. You can add them, or your own, any time."),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(18.))
+            .child(div().flex().flex_wrap().justify_center().gap(px(12.)).max_w(px(730.)).children(cards))
+            .child(div().h(px(40.)).child(note(line, rgba(palette.muted, 0.72))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agents() -> Vec<Agent> {
+        let found = json!([
+            { "id": "claude", "name": "Claude Code", "install": "i1", "login": "l1", "installed": true, "signedIn": true },
+            { "id": "codex", "name": "Codex", "install": "i2", "login": "l2", "installed": true, "signedIn": false },
+            { "id": "gemini", "name": "Gemini CLI", "install": "i3", "login": "l3", "installed": true, "outdated": true },
+            { "id": "opencode", "name": "OpenCode", "install": "i4", "login": "l4", "installed": false },
+            { "id": "custom:mine", "name": "mine", "installed": false },
+        ]);
+        found.as_array().unwrap().iter().filter_map(Agent::from_json).collect()
+    }
+
+    #[test]
+    fn an_agent_is_as_ready_as_it_was_found() {
+        let agents = agents();
+        assert_eq!(agents.iter().map(|agent| agent.readiness).collect::<Vec<_>>(), [Readiness::Ready, Readiness::NeedsSignIn, Readiness::NeedsUpdate, Readiness::NotInstalled, Readiness::NotInstalled]);
+        assert_eq!(agents.iter().map(Agent::remedy).collect::<Vec<_>>(), [None, Some("l2"), Some("i3"), Some("i4"), None]);
+    }
+
+    /// Nothing is installed or signed in to unless its agent was chosen here.
+    #[test]
+    fn only_chosen_agents_get_a_terminal() {
+        let mut state = Agents::new();
+        state.take(agents());
+        state.seen = true;
+        assert_eq!(state.selection, Selection { chosen: ["claude".to_owned()].into(), default: Some("claude".into()) });
+        assert!(state.left_to_run().is_empty());
+        state.selection.toggle("opencode");
+        state.selection.toggle("codex");
+        assert_eq!(state.left_to_run(), [json!({ "id": "codex", "login": true }), json!({ "id": "opencode", "login": false })]);
+        state.seen = false;
+        assert!(state.left_to_run().is_empty());
+    }
+
+    #[test]
+    fn there_is_a_default_while_anything_is_chosen() {
+        let mut selection = Selection::default();
+        selection.toggle("codex");
+        selection.toggle("claude");
+        assert_eq!(selection.default.as_deref(), Some("codex"));
+        selection.toggle("codex");
+        assert_eq!(selection.default.as_deref(), Some("claude"));
+        selection.make_default("gemini");
+        assert!(selection.chosen.contains("gemini"));
+        selection.toggle("gemini");
+        selection.toggle("claude");
+        assert_eq!(selection, Selection::default());
+    }
+}

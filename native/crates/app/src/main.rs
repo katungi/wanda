@@ -83,6 +83,7 @@ mod menus;
 mod merge_editor;
 mod multi_diff_editor;
 mod nls;
+mod onboarding;
 mod outline_model;
 mod metered_connection;
 mod notebook;
@@ -321,6 +322,8 @@ fn main() -> anyhow::Result<()> {
     let restores = !(development.is_some() || cli_profile.is_forced() || screenshot.is_some() || export_default_keybindings.is_some() || open_url.is_some());
     // Read once: a change of argv.json needs a restart, as upstream.
     let window_args = [args.as_slice(), &exthost::proposed_api::argv_json_arguments(&output::log_levels::argv_file(&home))].concat();
+    let shown_before = shared_storage.lock().unwrap().get(onboarding::COMPLETED_KEY) == Some("true");
+    let onboards = onboarding::Request::at_launch(|flag| parsed.flag(flag), restores, shown_before);
     let app = AppState { args: window_args, runtime, user_data, app_root, builtins, user_extensions_folder: extensions_folder, shared_storage };
     let mut startup: Vec<_> = startup_requests(command_line, WindowRequest { development, host_debug: ExtensionHostDebug::from_args(&args), open_url, screenshot, screenshot_keys, screenshot_input, export_default_keybindings, profile: cli_profile, ..WindowRequest::default() }).collect();
     #[cfg(target_os = "macos")]
@@ -368,15 +371,21 @@ fn main() -> anyhow::Result<()> {
         cx.set_global(app);
         #[cfg(target_os = "macos")]
         workbench::watch_macos_quit(cx);
-        for window in restored {
-            open_window_or_log(restored_request(window), cx);
+        if opens_startup {
+            startup[0].onboarding = onboards;
+        }
+        let last = restored.len();
+        for (index, window) in restored.into_iter().enumerate() {
+            let onboarding = onboards.filter(|_| !opens_startup && index + 1 == last);
+            open_window_or_log(WindowRequest { onboarding, ..restored_request(window) }, cx);
         }
         if opens_startup {
             let (opened, files_window) = open_startup_windows(startup.into_iter(), |request| open_window(request, cx));
             if opened == 0 && cx.windows().is_empty() {
                 std::process::exit(1);
             }
-            if let Some(handle) = files_window {
+            // The onboarding brings its window to the front itself.
+            if let Some(handle) = files_window.filter(|_| onboards.is_none()) {
                 let _ = handle.update(cx, |_, window, _| window.activate_window());
             }
         }
@@ -445,6 +454,8 @@ pub(crate) struct WindowRequest {
     /// The title bar style of a window that loads again (`load_in_window`): the frame it was created with, though
     /// `window.titleBarStyle` changed meanwhile (title_bar_style.rs).
     pub native_title_bar: Option<bool>,
+    /// Wanda's onboarding, which this window starts with.
+    pub onboarding: Option<onboarding::Request>,
 }
 
 /// windowsMainService.ts `open`: focus the window with files after opening the other workspaces.
@@ -589,8 +600,10 @@ fn a_dock_click_before_the_app_finished_launching_opens_no_window(cx: &mut gpui:
 
 /// windowsMainService.ts `openInBrowserWindow`: a window with its own settings, storage, trust, extension host and
 /// workbench, as each reference window has.
-pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Result<gpui::WindowHandle<Workbench>> {
+pub(crate) fn open_window(mut request: WindowRequest, cx: &mut App) -> anyhow::Result<gpui::WindowHandle<Workbench>> {
+    let onboarding = request.onboarding.take();
     let (prepared, ui) = prepare_window(request, cx)?;
+    let new_window = ui.is_none();
     let (mut options, minimized, simple_full_screen) = window_options(&prepared, ui, cx);
     // windowImpl.ts `setFullScreen`: restore the window first so GPUI does not open a native full-screen Space.
     let enters_simple_full_screen = match options.window_bounds {
@@ -600,6 +613,17 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
         }
         _ => false,
     };
+    #[cfg(target_os = "macos")]
+    if onboarding.is_some() && !minimized && !simple_full_screen && matches!(options.window_bounds, None | Some(WindowBounds::Windowed(_))) {
+        // The window waits out of sight until the onboarding shows it; a new one forms in the middle of the display.
+        (options.show, options.focus) = (false, false);
+        if new_window && let Some(display) = onboarding::active_display(cx) {
+            options.window_bounds = Some(WindowBounds::Windowed(onboarding::window_bounds(&*display)));
+            options.display_id = Some(display.id());
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = new_window;
     perf::mark("code/willOpenNewWindow");
     perf::mark("code/willCreateCodeWindow");
     let window = cx.open_window_sync(options, |window, cx| {
@@ -613,6 +637,9 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
             workbench
         })
     })?;
+    if let Some(onboarding) = onboarding {
+        window.update(cx, |workbench, window, cx| workbench.start_onboarding(onboarding, window, cx))?;
+    }
     if minimized {
         window.update(cx, |_, window, _| window.minimize_window())?;
     }
@@ -684,7 +711,7 @@ struct PreparedWindow {
 /// settings, trust and theme; the request goes into the recently opened. With the size, place and mode of a restored
 /// window.
 fn prepare_window(request: WindowRequest, cx: &mut App) -> anyhow::Result<(PreparedWindow, Option<windows_state::UiState>)> {
-    let WindowRequest { workspace, files, development, host_debug, open_url, screenshot, screenshot_keys, screenshot_input, export_default_keybindings, backup_folder, ui, profile: cli_profile, no_recent_entry, native_title_bar } = request;
+    let WindowRequest { workspace, files, development, host_debug, open_url, screenshot, screenshot_keys, screenshot_input, export_default_keybindings, backup_folder, ui, profile: cli_profile, no_recent_entry, native_title_bar, onboarding: _ } = request;
     let app = cx.global::<AppState>();
     let (args, runtime, user_data, app_root, builtins, shared_storage) = (app.args.clone(), app.runtime, app.user_data.clone(), app.app_root.clone(), app.builtins.clone(), app.shared_storage.clone());
     let flag_value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|i| args.get(i + 1)).cloned();

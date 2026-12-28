@@ -1070,7 +1070,7 @@ const SETTINGS: &[Row] = &[
     ("update.showReleaseHighlightsVideo", "vs/platform/update/common/update.config.contribution#showReleaseHighlightsVideo", "", &[]),
     ("update.showReleaseNotes", "vs/platform/update/common/update.config.contribution#showReleaseNotes", "", &[]),
     ("update.titleBar", "vs/platform/update/common/update.config.contribution#updateTitleBar", "", &[]),
-    ("window.appIcon", "rscode/configuration#window.appIcon", "", &["rscode/configuration#window.appIcon.default", "rscode/configuration#window.appIcon.bars", "rscode/configuration#window.appIcon.barsCream"]),
+    ("window.appIcon", "rscode/configuration#window.appIcon", "", &["rscode/configuration#window.appIcon.default", "rscode/configuration#window.appIcon.midnight", "rscode/configuration#window.appIcon.porcelain", "rscode/configuration#window.appIcon.tangerine", "rscode/configuration#window.appIcon.lavender", "rscode/configuration#window.appIcon.bars", "rscode/configuration#window.appIcon.barsCream"]),
     ("window.autoDetectColorScheme", "vs/workbench/services/themes/common/themeConfiguration#detectColorScheme", "", &[]),
     ("window.autoDetectHighContrast", "vs/workbench/services/themes/common/themeConfiguration#autoDetectHighContrast", "", &[]),
     ("window.clickThroughInactive", "vs/workbench/electron-browser/desktop.contribution#window.clickThroughInactive", "", &[]),

@@ -127,6 +127,14 @@ impl Workbench {
         self.start_extension_host(window, cx);
     }
 
+    /// Starts a host again when the last one failed.
+    pub(crate) fn restart_failed_extension_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.extension_host_failure.take().is_some() {
+            self.stop_extension_host(cx);
+            self.start_extension_hosts(window, cx);
+        }
+    }
+
     /// The language feature providers of the workbench itself (the editor worker's words and links, the output's
     /// links), which no extension host owns: they outlive a host's stop.
     pub(super) fn register_builtin_providers(&mut self) {

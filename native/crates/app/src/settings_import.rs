@@ -1,5 +1,5 @@
 //! Settings import (port feature, Artur; no upstream counterpart): settings, keybindings, snippets and the extension
-//! list of a VS Code (Stable or Insiders), Cursor or VSCodium user data folder, written into the current profile. Settings and
+//! list of a VS Code (Stable or Insiders), Cursor, Windsurf or VSCodium user data folder, written into the current profile. Settings and
 //! extensions of what the port removed by decision (AI, sign-in, Microsoft services, telemetry, remote) are left out.
 
 use std::path::{Path, PathBuf};
@@ -43,6 +43,7 @@ fn sources_in(home: &Path, support: &Path) -> Vec<Source> {
         source("VS Code", "Code", ".vscode", ".vscode-shared"),
         source("VS Code Insiders", "Code - Insiders", ".vscode-insiders", ".vscode-insiders-shared"),
         source("Cursor", "Cursor", ".cursor", ".cursor-shared"),
+        source("Windsurf", "Windsurf", ".windsurf", ".windsurf-shared"),
         source("VSCodium", "VSCodium", ".vscode-oss", ".vscode-oss-shared"),
     ];
     all.into_iter().filter(|source| source.user_dir.is_dir() || source.extensions_dir.is_dir()).collect()
@@ -66,6 +67,8 @@ pub struct Import {
     pub ui_state: Map<String, Value>,
     /// The `history.recentlyOpenedPathsList` entries: folders, workspaces and files.
     pub recently_opened: Vec<Value>,
+    /// How many settings and extensions stay behind, as they belong to a removed feature.
+    pub left_out: usize,
 }
 
 /// Setting prefixes of removed features.
@@ -116,6 +119,7 @@ pub fn read(source: &Source) -> Import {
     if let Some(Value::Object(settings)) = parse(&source.user_dir.join("settings.json")) {
         for (key, value) in settings {
             if is_removed_setting(&key) {
+                import.left_out += 1;
                 continue;
             }
             let value = match value {
@@ -138,7 +142,10 @@ pub fn read(source: &Source) -> Import {
         }
     }
     import.snippets.sort();
-    import.extensions = extension_ids(&source.extensions_dir).into_iter().filter(|id| !is_removed_extension(id)).collect();
+    let installed = extension_ids(&source.extensions_dir);
+    let found = installed.len();
+    import.extensions = installed.into_iter().filter(|id| !is_removed_extension(id)).collect();
+    import.left_out += found - import.extensions.len();
     // The default profile's `extensionsIdentifiers/disabled` (extensionEnablementService.ts).
     let disabled = storage::read_item(&source.user_dir.join("globalStorage/state.vscdb"), "extensionsIdentifiers/disabled");
     if let Some(Ok(Value::Array(disabled))) = disabled.map(|disabled| serde_json::from_str(&disabled)) {

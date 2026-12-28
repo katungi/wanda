@@ -102,6 +102,7 @@ impl Workbench {
         let (session_ended, ended) = oneshot::channel::<()>();
         self.watch_session_end(shutdown.clone(), ended, cx);
         let start = self.extension_host_started(cx);
+        self.extension_host_failure = None;
         std::thread::Builder::new()
             .name("exthost-session".into())
             .spawn(move || {
@@ -132,6 +133,13 @@ impl Workbench {
                     std::process::exit(code.parse().expect("an exit code"));
                 }
                 eprintln!("{line}");
+                if let Some(reason) = line.strip_prefix(FAILED_PREFIX) {
+                    let _ = workbench.update(cx, |workbench, _| {
+                        if workbench.is_current_host(start) {
+                            workbench.extension_host_failure = Some(reason.to_owned());
+                        }
+                    });
+                }
                 // A session that fails after the handshake has lost the host as an exit has (its drop kills the process).
                 if line == EXITED_LINE || (handshake_done && line.starts_with(FAILED_PREFIX)) {
                     let _ = workbench.update_in(cx, |workbench, window, cx| workbench.extension_host_exited(start, window, cx));

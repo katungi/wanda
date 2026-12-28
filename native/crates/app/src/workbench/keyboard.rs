@@ -290,6 +290,10 @@ impl Workbench {
 
     /// `_doDispatch`: runs the command bound to the key and keeps the key from the focused element.
     pub(super) fn dispatch_key(&mut self, keystroke: &Keystroke, can_repeat: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_takes_key(keystroke, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if !can_repeat {
             self.cancel_keybinding_repeat();
         }

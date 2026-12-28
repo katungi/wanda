@@ -44,8 +44,8 @@
   },
   "window.appIcon": {
     "type": "string",
-    "enum": ["default", "bars", "barsCream"],
-    "enumDescriptions": ["The Wanda icon: a black wand and star on a jade background.", "A jade wand and star on a black background.", "A jade wand and star on a cream background."],
+    "enum": ["default", "midnight", "porcelain", "tangerine", "lavender", "bars", "barsCream"],
+    "enumDescriptions": ["The Wanda icon: a black wand and star on a jade background.", "A pale wand and star on a midnight blue background.", "A dark wand and star on a porcelain background.", "A black wand and star on a tangerine background.", "A black wand and star on a lavender background.", "A jade wand and star on a black background.", "A jade wand and star on a cream background."],
     "default": "default",
     "scope": 1,
     "description": "Wanda: the look of the Dock icon. It follows the system's light or dark appearance; Finder and Launchpad keep the default icon.",

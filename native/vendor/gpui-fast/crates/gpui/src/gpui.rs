@@ -125,6 +125,8 @@ pub use executor::*;
 pub use fast::app_borrow::app_is_borrowed;
 #[doc(hidden)]
 pub use fast::beyond_window::{AnchoredPlacement, PlatformPopupHost, PopupFrame};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use fast::aurora::{Aurora, SurfaceContent};
 pub use fast::backdrop::{BACKDROP_TEXTURE_INDEX, backdrop_blur_radius, backdrop_tint};
 pub use fast::composition::{
     ComposedScene, ComposedSceneLayer, CompositionSurfaceId, CompositionSurfaceKind,

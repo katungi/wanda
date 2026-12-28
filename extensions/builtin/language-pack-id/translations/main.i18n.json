@@ -10,6 +10,10 @@
 		"rscode/configuration": {
 			"extensions.stores": "Wanda: toko ekstensi, yang dicari bersama dan ditanyai tentang suatu ekstensi dalam urutan ini. Ekstensi yang terinstal hanya diperbarui dari toko asalnya. Toko produk tercantum secara default: entri dengan `id` salah satunya hanya mengubah bidang yang disebutkan, dan `\"enabled\": false` menonaktifkannya. Entri lain menambahkan toko serta memerlukan `type` dan `url`. Gunakan **Pindahkan ke Atas** dan **Pindahkan ke Bawah** di **Ekstensi: Kelola Toko...** untuk mengatur prioritas. Toko aktif pertama yang memiliki ekstensi yang diminta akan digunakan. Toko produk yang tidak ada dalam daftar ini berada di urutan pertama.",
 			"window.appIcon": "Wanda: tampilan ikon Dock. Ikon mengikuti tampilan terang atau gelap sistem; Finder dan Launchpad tetap memakai ikon default.",
+			"window.appIcon.midnight": "Tongkat sihir pucat dan bintang di atas latar belakang biru tengah malam.",
+			"window.appIcon.porcelain": "Tongkat sihir gelap dan bintang di atas latar belakang porselen.",
+			"window.appIcon.tangerine": "Tongkat sihir hitam dan bintang di atas latar belakang jeruk.",
+			"window.appIcon.lavender": "Tongkat sihir hitam dan bintang di atas latar belakang lavender.",
 			"window.appIcon.bars": "Tongkat sihir di atas latar belakang hitam.",
 			"window.appIcon.barsCream": "Tongkat sihir hijau di atas latar belakang krem, cokelat tua dalam mode gelap.",
 			"window.appIcon.default": "Ikon Wanda: tongkat sihir dan bintang di atas latar belakang hijau.",
@@ -146,10 +150,10 @@
 			"urlTaken": "Toko '{0}' memiliki URL ini."
 		},
 		"rscode/workbench/settingsImport": {
-			"command": "Impor dari VS Code (Stable atau Insiders), Cursor atau VSCodium...",
+			"command": "Impor dari VS Code (Stable atau Insiders), Cursor, Windsurf atau VSCodium...",
 			"copyFailed": "{0} Gagal menyalinnya dari {1}: {2}",
 			"done": "Diimpor dari {0}: {1} pengaturan, {2} pintasan papan ketik, {3} file snippet, {4} entri status UI, {5} entri yang baru dibuka; menginstal {6} ekstensi dari Open VSX, atau jika tidak ada, dari folder ekstensi {0}.",
-			"noSource": "Tidak ditemukan data pengguna VS Code (Stable atau Insiders), Cursor atau VSCodium.",
+			"noSource": "Tidak ditemukan data pengguna VS Code (Stable atau Insiders), Cursor, Windsurf atau VSCodium.",
 			"notInstalled": "Ekstensi dari {0} yang tidak terinstal:\n{1}",
 			"nothing": "{0} tidak memiliki apa pun untuk diimpor.",
 			"recentlyOpened": "Baru Dibuka",

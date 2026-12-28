@@ -1095,6 +1095,198 @@ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
   return ycbcrToRGBTransform * ycbcr;
 }
 
+// gpui::Aurora: lengths in device pixels from the surface's origin.
+struct Aurora {
+  float2 center;
+  float2 half_size;
+  float corner_radius;
+  float softness;
+  float brightness;
+  float opacity;
+  float time;
+  float rotation;
+  float morph;
+  float shadow;
+  float dim;
+  float grain;
+  float motes;
+  float scale;
+  float4 ripple;
+  float4 dim_color;
+  float4 base;
+  float4 body;
+  float4 light;
+  float4 glow[4];
+};
+
+struct AuroraVertexOutput {
+  float4 position [[position]];
+  float2 local;
+};
+
+struct AuroraFragmentInput {
+  float4 position [[position]];
+  float2 local;
+};
+
+vertex AuroraVertexOutput aurora_vertex(
+    uint vertex_id [[vertex_id]], uint surface_id [[instance_id]],
+    constant SurfaceBounds *surfaces [[buffer(SurfaceInputIndex_Surfaces)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(GlobalInputIndex_ViewportSize)]]) {
+  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  SurfaceBounds surface = surfaces[surface_id];
+  ClippedVertex clipped =
+      clip_to_mask(unit_vertex, surface.bounds, surface.content_mask.bounds);
+  float2 size = float2(surface.bounds.size.width, surface.bounds.size.height);
+  return AuroraVertexOutput{
+      to_device_position_impl(clipped.position, viewport_size),
+      clipped.unit_vertex * size};
+}
+
+float aurora_gaussian(float value) { return exp(-value * value); }
+
+float aurora_hash(float2 p) {
+  float3 q = fract(float3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+float aurora_rounded_rect(float2 p, float2 half_size, float radius) {
+  float2 q = abs(p) - half_size + radius;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+// The flowing gradient: two soft bands with a bright edge each. x is how much
+// of `body` a point has, y how much of `light`.
+float2 aurora_field(float2 uv, float time) {
+  // Breathes between a closer and a slightly turned view, once every 32s.
+  float sway = 0.5 - 0.5 * cos(time * 0.19635);
+  float angle = sway * 0.0698;
+  float2 p = uv - 0.5;
+  p = float2(cos(angle) * p.x - sin(angle) * p.y,
+             sin(angle) * p.x + cos(angle) * p.y);
+  p = p / mix(1.04, 1.19, sway) + 0.5 - float2(0.03 * sway, 0.0);
+  float drift = sin(time * 0.13) * 0.035;
+  float flow = sin(time * 0.21 + p.x * 2.1) * 0.022;
+  float left = p.y - 0.27 + 0.55 * p.x - 0.13 * sin(6.0 * p.x + 1.0 + drift * 6.0) + flow;
+  float right = p.y - 1.28 + 0.67 * p.x + 0.13 * sin(6.0 * p.x - 1.0 - drift * 6.0) - flow;
+  float value = 0.12 + 0.54 * aurora_gaussian(left / 0.32) +
+                0.76 * aurora_gaussian(right / 0.26) +
+                0.18 * aurora_gaussian((p.x - 0.54) / 0.5) *
+                    aurora_gaussian((p.y - 0.4) / 0.68);
+  float highlight = 0.46 * aurora_gaussian(left / (left > 0.0 ? 0.065 : 0.22)) +
+                    0.52 * aurora_gaussian(right / (right > 0.0 ? 0.15 : 0.035));
+  return float2(value, highlight);
+}
+
+// Sparse points of light that wander inside their own cell and twinkle.
+float aurora_motes(float2 p, float time) {
+  float2 rising = p + float2(0.0, time * 5.0);
+  float2 cell = floor(rising / 84.0);
+  float seed = aurora_hash(cell + 7.0);
+  if (seed < 0.42) {
+    return 0.0;
+  }
+  float phase = seed * 61.0;
+  float2 home = float2(aurora_hash(cell + 19.0), aurora_hash(cell + 43.0)) - 0.5;
+  float2 at = (cell + 0.5 + home * 0.5 +
+               0.16 * float2(sin(time * 0.31 + phase), cos(time * 0.23 + phase * 1.7))) * 84.0;
+  float2 to_mote = rising - at;
+  float distance_squared = dot(to_mote, to_mote);
+  float twinkle = 0.5 + 0.5 * sin(time * (0.5 + seed * 0.7) + phase);
+  twinkle *= twinkle * twinkle;
+  float size = mix(0.7, 1.5, fract(seed * 17.0));
+  return twinkle * (exp(-distance_squared / (size * size)) +
+                    0.16 * exp(-distance_squared / (size * size * 36.0)));
+}
+
+float4 aurora_over(float4 below, float3 color, float alpha) {
+  return float4(color * alpha + below.rgb * (1.0 - alpha),
+                alpha + below.a * (1.0 - alpha));
+}
+
+fragment float4 aurora_fragment(AuroraFragmentInput input [[stage_in]],
+                                constant Aurora &u [[buffer(SurfaceInputIndex_Aurora)]]) {
+  float2 half_size = max(u.half_size, float2(1.0));
+  float2 p = input.local - u.center;
+  float least = min(half_size.x, half_size.y);
+
+  // The glow, in its own turning space, with an uneven rim.
+  float c = cos(u.rotation), s = sin(u.rotation);
+  float2 uv = float2(c * p.x + s * p.y, -s * p.x + c * p.y) / half_size;
+  float loose = 1.0 - u.morph;
+  float2 distortion = float2(sin(uv.y * 2.7 + u.time * 1.2), cos(uv.x * 2.1 + u.time * 0.9)) * 0.09 +
+                      float2(sin(uv.x * 4.3 - u.time * 0.7 + uv.y * 1.9),
+                             cos(uv.y * 3.7 + u.time * 0.8 - uv.x * 2.3)) * 0.045;
+  float2 organic = uv + distortion * loose;
+  float orb = (length(organic) - 1.0) * least;
+  float window = aurora_rounded_rect(p, half_size, min(u.corner_radius, least));
+  float edge = mix(orb, window, u.morph);
+  float softness = max(u.softness, 0.75);
+  float coverage = 1.0 - smoothstep(-softness, softness, edge);
+
+  float4 out = float4(0.0);
+
+  // Around the shape: the dimmed desktop, the shadow and the halo.
+  if (coverage * u.opacity < 1.0) {
+    out = aurora_over(out, u.dim_color.rgb, u.dim * (1.0 - coverage * u.dim_color.w));
+    if (u.shadow > 0.0) {
+      float below = aurora_rounded_rect(p - float2(0.0, 20.0 * u.scale), half_size, u.corner_radius);
+      float fall = 1.0 - smoothstep(-30.0 * u.scale, 58.0 * u.scale, below);
+      out = aurora_over(out, float3(0.0), fall * fall * 0.55 * u.shadow * (1.0 - coverage * u.dim_color.w));
+    }
+    if (loose > 0.0) {
+      float outside = max(edge, 0.0);
+      float near = exp(-outside / max(softness * 1.4, 1.0)) * 0.35;
+      float far = exp(-outside / (least * 0.9 + softness)) * 0.13;
+      float halo = (near + far) * loose * u.opacity * (1.0 - coverage);
+      out = aurora_over(out, mix(u.glow[1].rgb, u.glow[2].rgb, near), saturate(halo));
+      float sparks = aurora_motes(p / u.scale, u.time * 1.6) *
+                     exp(-outside / (least * 1.5 + softness)) * loose * u.opacity;
+      out = aurora_over(out, u.glow[3].rgb, saturate(sparks * u.motes));
+    }
+  }
+
+  if (coverage > 0.0 && u.opacity > 0.0) {
+    float window_share = u.base.w;
+    float3 color = float3(0.0);
+    if (window_share < 1.0) {
+      float2 at_a = float2(cos(u.time * 0.91) * 0.34, sin(u.time * 1.12) * 0.32);
+      float2 at_b = float2(sin(u.time * 0.83) * 0.48, cos(u.time * 0.72) * 0.38);
+      float light_a = aurora_gaussian(length(organic - at_a) / 0.55);
+      float light_b = aurora_gaussian(length(organic - at_b) / 0.8);
+      // Slow currents through the glow.
+      float current = sin(organic.x * 3.1 + 2.0 * sin(organic.y * 2.3 + u.time * 0.8) + u.time * 0.6);
+      light_b = saturate(light_b * (0.86 + 0.2 * current));
+      color = mix(u.glow[0].rgb, u.glow[1].rgb, light_b);
+      color = mix(color, u.glow[2].rgb, light_a * 0.8);
+      color = mix(color, u.glow[3].rgb, light_a * light_b * 0.6);
+      color *= u.brightness;
+      // Rolls off instead of clipping to flat green.
+      color = color / (1.0 + max(max(color.r, color.g), color.b) * 0.18);
+    }
+    if (window_share > 0.0) {
+      float2 at = p / half_size * 0.5 + 0.5;
+      float2 field = aurora_field(at, u.time);
+      float3 silk = u.base.rgb + u.body.rgb * field.x + u.light.rgb * field.y;
+      float veil = smoothstep(0.45, 1.05, length((at - float2(0.5, 0.48)) * float2(1.3, 1.45)));
+      silk = mix(silk, u.base.rgb * 0.6, veil * 0.42);
+      float ring = length(input.local - u.ripple.xy) - u.ripple.z;
+      float wave = aurora_gaussian(ring / ((ring > 0.0 ? 16.0 : 90.0) * u.scale));
+      silk += (u.body.rgb + u.light.rgb) * wave * u.ripple.w;
+      silk += mix(u.light.rgb, float3(1.0), 0.6) *
+              aurora_motes(p / u.scale, u.time) * u.motes * 0.55;
+      color = mix(color, silk * mix(u.brightness, 1.0, window_share), window_share);
+    }
+    // Fixed to the pixel, so it neither flickers nor lets the gradient band.
+    color += (aurora_hash(floor(input.position.xy)) - 0.5) * u.grain;
+    out = aurora_over(out, saturate(color), coverage * u.opacity);
+  }
+
+  return out.a > 0.0 ? float4(out.rgb / out.a, out.a) : float4(0.0);
+}
+
 struct NativeViewVertexOutput {
   float4 position [[position]];
 };
