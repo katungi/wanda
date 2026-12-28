@@ -1,0 +1,39 @@
+{
+	"name": "wanda-theme",
+	"displayName": "Wanda Themes",
+	"description": "Wanda's default dark and light color themes.",
+	"version": "1.0.0",
+	"publisher": "wanda",
+	"author": {
+		"name": "katungi",
+		"url": "https://github.com/katungi"
+	},
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.151.0"
+	},
+	"categories": [
+		"Themes"
+	],
+	"contributes": {
+		"themes": [
+			{
+				"id": "Wanda Dark",
+				"label": "Wanda Dark",
+				"uiTheme": "vs-dark",
+				"path": "./themes/wanda-dark.json"
+			},
+			{
+				"id": "Wanda Light",
+				"label": "Wanda Light",
+				"uiTheme": "vs",
+				"path": "./themes/wanda-light.json"
+			}
+		],
+		"configurationDefaults": {
+			"workbench.colorTheme": "Wanda Dark",
+			"workbench.preferredDarkColorTheme": "Wanda Dark",
+			"workbench.preferredLightColorTheme": "Wanda Light"
+		}
+	}
+}

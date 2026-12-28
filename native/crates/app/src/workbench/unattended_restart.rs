@@ -538,7 +538,7 @@ mod tests {
             workbench.restored_at = Some(Instant::now() - 2 * EVENTUALLY);
             workbench.settings.lock().unwrap().update_value("update.restartWhenIdle", Some(&serde_json::json!(true)), config::service::Target::User, None, &[]).unwrap();
             workbench.register_update_actions(window, cx);
-            crate::update::service(cx).update(cx, |service, cx| service.set_state_for_tests(State::Ready { update, app: "/tmp/RSCode.app".into() }, cx));
+            crate::update::service(cx).update(cx, |service, cx| service.set_state_for_tests(State::Ready { update, app: "/tmp/Wanda.app".into() }, cx));
         });
         let host = cx.update(|_, cx| cx.global::<GlobalUnattendedRestart>().0.clone());
         let keeps_awake = |cx: &mut gpui::VisualTestContext| host.read_with(cx, |host, _| host.keep_awake.is_some());

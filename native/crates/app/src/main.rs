@@ -999,7 +999,6 @@ fn build_workbench(prepared: PreparedWindow, window: &mut Window, cx: &mut gpui:
     workbench.start_extensions_watcher(cx);
     workbench.set_user_data_profiles(profile, cx);
     workbench.install_template_extensions(window, cx);
-    workbench.offer_settings_import(window, cx);
     workbench.start_terminal_host();
     workbench.watch_editor_focus(window, cx);
     workbench.watch_comment_reply_blur(window, cx);
@@ -1478,35 +1477,10 @@ fn prepare_user_data(override_dir: Option<&str>) -> anyhow::Result<PathBuf> {
         (None, Some(portable)) => portable.join("user-data"),
         (None, None) => {
             let home = home_dir().context("HOME or USERPROFILE is not set")?;
-            // Artur: all user data lives in ~/.rscode, product.json `dataFolderName`.
-            let dir = home.join(".rscode");
-            move_legacy_user_data(&home.join(".vsrustium"), &dir)?;
-            dir
+            // All user data lives in ~/.wanda, product.json `dataFolderName`.
+            home.join(".wanda")
         }
     };
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     Ok(dir)
-}
-
-/// The data folder of VSRustium, the port's name before RSCode, becomes RSCode's on its first start.
-fn move_legacy_user_data(legacy: &Path, dir: &Path) -> anyhow::Result<()> {
-    if dir.exists() || !legacy.is_dir() {
-        return Ok(());
-    }
-    std::fs::rename(legacy, dir).with_context(|| format!("moving {} to {}", legacy.display(), dir.display()))
-}
-
-#[test]
-fn the_vsrustium_data_folder_moves_once_and_never_over_rscode_data() {
-    let home = std::env::temp_dir().join(format!("rscode-legacy-data-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    let (legacy, dir) = (home.join(".vsrustium"), home.join(".rscode"));
-    std::fs::create_dir_all(legacy.join("User")).unwrap();
-    std::fs::write(legacy.join("User/settings.json"), "{}").unwrap();
-    move_legacy_user_data(&legacy, &dir).unwrap();
-    assert!(dir.join("User/settings.json").is_file() && !legacy.exists());
-    std::fs::create_dir_all(&legacy).unwrap();
-    move_legacy_user_data(&legacy, &dir).unwrap();
-    assert!(legacy.is_dir() && dir.join("User/settings.json").is_file());
-    std::fs::remove_dir_all(&home).unwrap();
 }

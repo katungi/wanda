@@ -1,4 +1,37 @@
-{ "fill" : { "solid" : "srgb:0.07000,0.07000,0.09000,1.00000" },
-  "groups" : [ { "layers" : [ { "glass" : true, "image-name" : "top.svg", "name" : "top" }, { "glass" : true, "image-name" : "mid.svg", "name" : "mid" }, { "glass" : true, "image-name" : "low.svg", "name" : "low" } ],
-    "shadow" : { "kind" : "layer-color", "opacity" : 0.5 }, "translucency" : { "enabled" : true, "value" : 0.4 } } ],
-  "supported-platforms" : { "squares" : "shared" } }
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.03922,0.03529,0.03529,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.03922,0.03529,0.03529,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "name": "wand",
+          "image-name": "wand.svg"
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.4
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
-// Packages RSCode.app with rscode in Contents/MacOS, Bun in Contents/Resources and the app files in Contents/Resources/app.
+// Packages Wanda.app with wanda in Contents/MacOS, Bun in Contents/Resources and the app files in Contents/Resources/app.
 // Info.plist with the reference's document types, the display version and the rscode URL protocol; then codesign with the hardened
 // runtime and `spctl -a`. Run on the Studio after a release build and port/tools/build/build-exthost:
 //   port/tools/infra/studio 'port/tools/macos/package-app'    env IDENTITY="Developer ID Application: ..." (default ad-hoc "-";
-//   a Developer ID signs in the GUI session), NOTARIZE=1 (notarize and staple), VSCODE_GPUI_EXTENSIONS (default the reference's extensions), OUT (default native/target/RSCode.app),
+//   a Developer ID signs in the GUI session), NOTARIZE=1 (notarize and staple), VSCODE_GPUI_EXTENSIONS (default the reference's extensions), OUT (default native/target/Wanda.app),
 //   VERSION (default the VS Code tree's), PRERELEASE=1 (a pre-release: quality insider, version <VERSION>-insider; else quality stable), TAG (the GitHub release tag, default v<display version>, app-files.ts displayVersion),
 //   PRODUCT (a JSON object merged into product.json, for tests: '{"updateUrl": "http://127.0.0.1:8080"}'),
 //   ARCH (arm64 or x64, default the host's; for another arch first `cargo gc build --release -p app --target <triple>`)
@@ -18,7 +18,7 @@ import { vscodeSrc } from '../lib/vscode-src.ts';
 const root = process.cwd();
 const ref = process.env.REF ?? join(process.env.HOME!, 'Developer/vscode-ref-1.151.0');
 const extensionsDir = process.env.VSCODE_GPUI_EXTENSIONS ?? join(ref, 'extensions');
-const out = process.env.OUT ?? join(root, 'native/target/RSCode.app');
+const out = process.env.OUT ?? join(root, 'native/target/Wanda.app');
 const identity = process.env.IDENTITY ?? '-';
 // VS Code's target platform names (darwin-arm64, darwin-x64), as stores/mod.rs CURRENT_TARGET_PLATFORM and the update feeds.
 const platform = process.platform;
@@ -58,12 +58,12 @@ async function prepare() {
 	mkdirSync(join(contents, 'MacOS'), { recursive: true });
 	mkdirSync(app, { recursive: true });
 
-	cpSync(arch === hostArch ? 'native/target/release/rscode' : `native/target/${rustTarget}/release/rscode`, join(contents, 'MacOS/rscode'));
+	cpSync(arch === hostArch ? 'native/target/release/wanda' : `native/target/${rustTarget}/release/wanda`, join(contents, 'MacOS/wanda'));
 	// bun lives in Resources, not MacOS: LaunchServices registers every Mach-O in Contents/MacOS as the
 	// bundle's executable and gives the extension host a second app registration and a bouncing Dock icon.
 	cpSync(arch === hostArch ? realpathSync(Bun.which('bun')!) : await downloadBun(), join(contents, 'Resources/bun'));
 	// gulpfile.vscode.ts: the shell command's script, with the app binary for Electron's (cli.rs takes the CLI part).
-	const shellCommand = readFileSync(join(vscodeSrc, 'resources/darwin/bin/code.sh'), 'utf8').replaceAll('@@APPNAME@@', product.applicationName).replaceAll('@@NAME@@', 'rscode');
+	const shellCommand = readFileSync(join(vscodeSrc, 'resources/darwin/bin/code.sh'), 'utf8').replaceAll('@@APPNAME@@', product.applicationName).replaceAll('@@NAME@@', 'wanda');
 	mkdirSync(join(app, 'bin'));
 	writeFileSync(join(app, 'bin/code'), shellCommand, { mode: 0o755 });
 	writeFileSync(join(app, 'product.json'), JSON.stringify(product, null, '\t'));
@@ -98,7 +98,7 @@ async function prepare() {
 		CFBundleDevelopmentRegion: 'en',
 		CFBundleDisplayName: product.nameLong,
 		CFBundleName: product.nameShort,
-		CFBundleExecutable: 'rscode',
+		CFBundleExecutable: 'wanda',
 		CFBundleIconFile: 'AppIcon',
 		CFBundleIconName: 'AppIcon',
 		CFBundleIdentifier: product.darwinBundleIdentifier,
@@ -120,7 +120,7 @@ async function prepare() {
 		NSCameraUsageDescription: `${product.nameLong} needs access to the camera.`,
 		NSSupportsAutomaticGraphicsSwitching: true,
 		NSPrincipalClass: 'NSApplication',
-		NSHumanReadableCopyright: 'Copyright (C) RSCode contributors and Microsoft Corporation. Apache License 2.0, portions MIT License.',
+		NSHumanReadableCopyright: 'Copyright (C) Wanda and RSCode contributors and Microsoft Corporation. Apache License 2.0, portions MIT License.',
 	};
 	writeFileSync(join(contents, 'Info.plist.json'), JSON.stringify(plist));
 	await Bun.$`plutil -convert xml1 -o ${join(contents, 'Info.plist')} ${join(contents, 'Info.plist.json')}`;
@@ -150,7 +150,7 @@ if (signingKeychain) {
 		|| product.darwinBundleIdentifier !== JSON.parse(readFileSync('port/product.json', 'utf8')).darwinBundleIdentifier) {
 		throw new Error('Invalid release signing inputs');
 	}
-	await Bun.$`lipo ${join(contents, 'MacOS/rscode')} -verify_arch ${machOArch}`;
+	await Bun.$`lipo ${join(contents, 'MacOS/wanda')} -verify_arch ${machOArch}`;
 }
 if (process.env.GITHUB_REF?.startsWith('refs/tags/') && process.env.GITHUB_REF !== `refs/tags/v${displayVersion(product)}`) {
 	throw new Error('Release tag does not match the bundle version');
@@ -210,7 +210,7 @@ const verify = await Bun.$`codesign --verify --deep --strict --verbose=2 ${out}`
 console.log(`${out}: ${binaries.length + 2} signatures as ${identity}, codesign --verify ${verify.exitCode === 0 ? 'ok' : 'failed'}`);
 console.log(verify.stderr.toString().trim());
 if (verify.exitCode === 0) {
-	const zip = join(dirname(out), `RSCode-${displayVersion(product)}-${platform}-${arch}.zip`);
+	const zip = join(dirname(out), `Wanda-${displayVersion(product)}-${platform}-${arch}.zip`);
 	rmSync(zip, { force: true });
 	// Without --norsrc --noextattr ditto stores each file's xattrs as `._` files inside the app; unzippers other than
 	// Archive Utility write them out and break the seal: "RSCode is damaged" (issue 29).
@@ -220,7 +220,7 @@ if (verify.exitCode === 0) {
 	}
 	if (process.env.DMG === '1') {
 		const dmg = zip.replace(/\.zip$/, '.dmg');
-		await Bun.$`uvx --from dmgbuild==1.6.7 dmgbuild -s port/tools/macos/dmg.py -D app=${out} RSCode ${dmg}`;
+		await Bun.$`uvx --from dmgbuild==1.6.7 dmgbuild -s port/tools/macos/dmg.py -D app=${out} Wanda ${dmg}`;
 	}
 	await writeFeedEntries(zip, product, platform, arch);
 }

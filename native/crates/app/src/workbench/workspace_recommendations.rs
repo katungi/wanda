@@ -121,7 +121,7 @@ impl Workbench {
                 continue;
             }
             let Some(key) = recommendations::pending_product_tip(&self.profile_storage.lock().unwrap(), &source, &id) else { continue };
-            let mut notification = Notification::new(Severity::Info, crate::nls::localize_args("rscode/workbench/extensions#recommends", "RSCode recommends the '{0}' extension from '{1}'.", &[&id, &source]));
+            let mut notification = Notification::new(Severity::Info, crate::nls::localize_args("rscode/workbench/extensions#recommends", "Wanda recommends the '{0}' extension from '{1}'.", &[&id, &source]));
             notification.sticky = true;
             notification.primary = vec![Action {
                 id: "workbench.notification.choice.0".into(),

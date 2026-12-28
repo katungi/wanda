@@ -58,10 +58,10 @@ jobs:
       # The checks below run after a red test run too: one run shows every failure.
       - name: smoke
         if: ${{ !cancelled() }}
-        run: APP=native/target/release/rscode.exe VSCODE_GPUI_EXTENSIONS=$PWD/upstream/extensions port/tools/linux/smoke
+        run: APP=native/target/release/wanda.exe VSCODE_GPUI_EXTENSIONS=$PWD/upstream/extensions port/tools/linux/smoke
       - name: webview smoke
         if: ${{ !cancelled() }}
-        run: APP=native/target/release/rscode.exe VSCODE_GPUI_EXTENSIONS=$PWD/upstream/extensions FIXTURE=webview-tests port/tools/linux/smoke
+        run: APP=native/target/release/wanda.exe VSCODE_GPUI_EXTENSIONS=$PWD/upstream/extensions FIXTURE=webview-tests port/tools/linux/smoke
       - name: package
         if: ${{ !cancelled() }}
         run: bun port/tools/windows/package-windows

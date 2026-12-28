@@ -60,7 +60,7 @@ FOLDER=${FOLDER:?set FOLDER=<folder to open>}
 if [[ ${APPS+x} ]]; then
   IFS=';' read -r -a apps <<< "${APPS:?set APPS=\"name=command;...\"}"
 else
-  export RSCODE=${RSCODE:-/Applications/RSCode.app/Contents/MacOS/rscode}
+  export RSCODE=${RSCODE:-/Applications/Wanda.app/Contents/MacOS/wanda}
   export VSCODE=${VSCODE:-/Applications/Visual Studio Code.app/Contents/MacOS/Code}
   export ZED=${ZED:-/Applications/Zed.app/Contents/MacOS/zed}
   export WINC=${WINC:-/Applications/Winc.app/Contents/MacOS/winc}

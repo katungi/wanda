@@ -50,7 +50,7 @@ jobs:
           name: unsigned-darwin-${{ matrix.arch }}
           retention-days: 1
           compression-level: 0
-          path: native/target/RSCode.app.zip
+          path: native/target/Wanda.app.zip
           if-no-files-found: error
 
   sign:

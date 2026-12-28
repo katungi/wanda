@@ -119,9 +119,9 @@ fn a_feed_without_a_sha256_or_with_a_plain_http_zip_is_refused() {
     feed["sha256hash"] = json!("abc");
     assert!(parse_feed(FEED, 200, feed.to_string().as_bytes(), &build()).is_err());
     feed["sha256hash"] = json!("ab".repeat(32));
-    feed["url"] = json!("http://example.com/RSCode.zip");
+    feed["url"] = json!("http://example.com/Wanda.zip");
     assert!(parse_feed(FEED, 200, feed.to_string().as_bytes(), &build()).is_err());
-    feed["url"] = json!("file:///tmp/RSCode.zip");
+    feed["url"] = json!("file:///tmp/Wanda.zip");
     assert!(parse_feed(FEED, 200, feed.to_string().as_bytes(), &build()).is_err());
     let local = parse_feed("http://127.0.0.1:8080/darwin-arm64.json", 200, &entry("bbbb", 2_000), &build()).unwrap().unwrap();
     assert_eq!(local.url, "http://127.0.0.1:8080/RSCode-darwin-arm64.zip");
@@ -158,7 +158,7 @@ fn config(update_url: String, bundle: &std::path::Path) -> Config {
 }
 
 fn writable_bundle(name: &str) -> PathBuf {
-    let bundle = std::env::temp_dir().join(format!("rscode-service-{name}-{}/RSCode.app", std::process::id()));
+    let bundle = std::env::temp_dir().join(format!("rscode-service-{name}-{}/Wanda.app", std::process::id()));
     std::fs::create_dir_all(&bundle).unwrap();
     bundle
 }

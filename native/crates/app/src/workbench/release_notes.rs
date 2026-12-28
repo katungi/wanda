@@ -231,11 +231,11 @@ mod tests {
 
     #[test]
     fn the_page_has_upstreams_styles_the_notes_and_the_checkbox() {
-        let page = release_notes_page("# RSCode 1.148.0\n\n## Fixes\n\n![shot](images/a.png)", "https://github.com/rokartur/rscode/releases/", true, |code, _| code.to_owned(), "");
+        let page = release_notes_page("# Wanda 1.148.0\n\n## Fixes\n\n![shot](images/a.png)", "https://github.com/rokartur/rscode/releases/", true, |code, _| code.to_owned(), "");
         assert!(page.contains("<base href=\"https://github.com/rokartur/rscode/releases/\" >"));
         assert!(page.contains("max-width: 980px;") && page.contains("padding: 10px 20px;"), "renderBody's and DEFAULT_MARKDOWN_STYLES' rules");
         assert!(!page.contains("${"), "no template placeholder left");
-        assert!(page.contains(">RSCode 1.148.0</h1>"));
+        assert!(page.contains(">Wanda 1.148.0</h1>"));
         assert!(page.contains("src=\"images/a.png\""), "relative media resolves against the base");
         assert!(page.contains("input.checked = true;") && page.contains("\"Show release notes after an update\""));
     }
@@ -249,7 +249,7 @@ mod tests {
                 "showOnUpdate": "Versionshinweise nach einem Update anzeigen",
             },
         }));
-        let page = release_notes_page("# RSCode", "https://example.com/", true, |code, _| code.to_owned(), "");
+        let page = release_notes_page("# Wanda", "https://example.com/", true, |code, _| code.to_owned(), "");
         assert!(page.contains("\"Versionshinweise nach einem Update anzeigen\""), "the label follows the pack");
         assert_eq!(release_notes_title("1.151.0"), "Versionshinweise: 1.151.0");
     }

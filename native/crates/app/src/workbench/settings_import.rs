@@ -1,4 +1,4 @@
-//! `workbench.action.importSettings` and its first-run offer (port feature, Artur): pick an installed VS Code (Stable or Insiders),
+//! `workbench.action.importSettings` (port feature, Artur; Wanda's onboarding runs it): pick an installed VS Code (Stable or Insiders),
 //! Cursor or VSCodium, see what will be imported, and write it into the current profile; the extensions are
 //! installed again from Open VSX, and the ones Open VSX cannot give are copied from that editor's extensions folder.
 
@@ -13,35 +13,12 @@ use crate::notifications::Severity;
 use crate::quick_input::{Entry, Item, Kind, QuickInput};
 use crate::settings_import::{self, Import, Source, Target};
 
-/// Profile storage: the first-run offer was shown.
-const OFFERED_KEY: &str = "settingsImport.offered";
-
 impl Workbench {
     pub(super) fn register_settings_import_commands(&mut self) {
         self.commands.register("workbench.action.importSettings", |workbench, _, window, cx| {
             workbench.pick_settings_import_source(window, cx);
             Outcome::done()
         });
-    }
-
-    /// The first start with the default user data and no settings of its own offers the import once; a portable
-    /// app keeps to its own data folder, so it is not offered there.
-    pub(crate) fn offer_settings_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let default_user_data = crate::argv::user_data_dir(&std::env::args().skip(1).collect::<Vec<_>>()).is_none() && crate::portable::data().is_none();
-        let settings_file = self.settings.lock().unwrap().user_files().settings.clone();
-        let offered = self.application_storage.lock().unwrap().get(OFFERED_KEY).is_some();
-        if !default_user_data || offered || settings_file.exists() || self.skip_dialogs || import_sources().is_empty() {
-            return;
-        }
-        self.application_storage.lock().unwrap().set(OFFERED_KEY, "true".into());
-        let reply = self.prompt_notification(Severity::Info, crate::nls::localize_args("rscode/workbench/settingsImport#offer", "Import settings, keyboard shortcuts, snippets and extensions from VS Code (Stable or Insiders), Cursor or VSCodium?", &[]), &[&crate::nls::localize_args("rscode/workbench/settingsImport#import", "Import", &[]), &crate::nls::localize_args("rscode/workbench/settingsImport#notNow", "Not Now", &[])]);
-        cx.spawn_in(window, async move |workbench, cx| {
-            let Ok(Ok(Value::Number(choice))) = reply.await else { return };
-            if choice.as_u64() == Some(0) {
-                let _ = workbench.update_in(cx, |workbench, window, cx| workbench.pick_settings_import_source(window, cx));
-            }
-        })
-        .detach();
     }
 
     fn pick_settings_import_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -26,12 +26,12 @@ fn item(workbench: &gpui::Entity<Workbench>, cx: &mut gpui::VisualTestContext) -
 #[gpui::test]
 fn a_folder_in_the_installation_folder_shows_the_warning_until_closed(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("rscode-banner-{}", std::process::id()));
-    let folder = dir.join("RSCode.app/folder");
+    let folder = dir.join("Wanda.app/folder");
     std::fs::create_dir_all(&folder).unwrap();
     let (workbench, cx) = workbench_on(config::workspace::Workspace::folder(folder), &dir, cx);
     assert_eq!(item(&workbench, cx), None, "run from the checkout the app is not installed");
-    workbench.update(cx, |workbench, _| workbench.app_root = dir.join("RSCode.app").join(crate::product::BUNDLED_APP));
-    let install = crate::quick_input::path_label(&dir.join("RSCode.app"), None);
+    workbench.update(cx, |workbench, _| workbench.app_root = dir.join("Wanda.app").join(crate::product::BUNDLED_APP));
+    let install = crate::quick_input::path_label(&dir.join("Wanda.app"), None);
     let message = format!("Files you store within the installation folder ('{install}') may be OVERWRITTEN or DELETED IRREVERSIBLY without warning at update time.");
     assert_eq!(item(&workbench, cx), Some(("appRootWarning.banner", message)));
     workbench.update(cx, |workbench, _| workbench.extension_development = true);
@@ -62,11 +62,11 @@ fn a_folder_in_the_installation_folder_shows_the_warning_until_closed(cx: &mut T
 #[gpui::test]
 fn a_folder_of_another_scheme_in_the_installation_folder_shows_no_warning(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("rscode-banner-vfs-{}", std::process::id()));
-    let folder = dir.join("RSCode.app/folder");
+    let folder = dir.join("Wanda.app/folder");
     std::fs::create_dir_all(&folder).unwrap();
     let folders = vec![config::workspace::WorkspaceFolder::new(crate::vfs(&folder), "folder".into())];
     let (workbench, cx) = workbench_on(config::workspace::Workspace { file: None, folders, transient: false }, &dir, cx);
-    workbench.update(cx, |workbench, _| workbench.app_root = dir.join("RSCode.app").join(crate::product::BUNDLED_APP));
+    workbench.update(cx, |workbench, _| workbench.app_root = dir.join("Wanda.app").join(crate::product::BUNDLED_APP));
     assert_eq!(item(&workbench, cx), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }

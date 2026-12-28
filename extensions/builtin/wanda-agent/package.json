@@ -1,0 +1,152 @@
+{
+	"name": "wanda-agent",
+	"displayName": "Wanda Agent",
+	"description": "Chat with the coding agent you already use: Claude Code, Codex, OpenCode and any other Agent Client Protocol agent.",
+	"version": "1.0.0",
+	"publisher": "wanda",
+	"author": {
+		"name": "katungi",
+		"url": "https://github.com/katungi"
+	},
+	"license": "Apache-2.0",
+	"engines": {
+		"vscode": "^1.151.0"
+	},
+	"categories": [
+		"Other"
+	],
+	"main": "./extension.js",
+	"extensionKind": [
+		"workspace"
+	],
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"capabilities": {
+		"untrustedWorkspaces": {
+			"supported": "limited",
+			"description": "An agent can run commands in the folder, so chat starts one only in a trusted workspace."
+		}
+	},
+	"contributes": {
+		"viewsContainers": {
+			"secondarySidebar": [
+				{
+					"id": "wanda-agent",
+					"title": "Chat",
+					"icon": "$(comment-discussion)"
+				}
+			]
+		},
+		"views": {
+			"wanda-agent": [
+				{
+					"type": "webview",
+					"id": "wanda.chat",
+					"name": "Chat"
+				}
+			]
+		},
+		"commands": [
+			{
+				"command": "wanda.newChat",
+				"title": "New Chat",
+				"category": "Wanda",
+				"icon": "$(add)"
+			},
+			{
+				"command": "wanda.history",
+				"title": "Chat History",
+				"category": "Wanda",
+				"icon": "$(history)"
+			},
+			{
+				"command": "wanda.addToChat",
+				"title": "Add Selection to Chat",
+				"category": "Wanda"
+			},
+			{
+				"command": "wanda.onboarding",
+				"title": "Set Up Wanda",
+				"category": "Wanda"
+			},
+			{
+				"command": "wanda.restartAgents",
+				"title": "Restart Agents",
+				"category": "Wanda"
+			}
+		],
+		"keybindings": [
+			{
+				"command": "wanda.addToChat",
+				"key": "ctrl+l",
+				"mac": "cmd+l",
+				"when": "!terminalFocus"
+			},
+			{
+				"command": "wanda.newChat",
+				"key": "ctrl+n",
+				"mac": "cmd+n",
+				"when": "focusedView == wanda.chat"
+			}
+		],
+		"menus": {
+			"view/title": [
+				{
+					"command": "wanda.newChat",
+					"when": "view == wanda.chat",
+					"group": "navigation@1"
+				},
+				{
+					"command": "wanda.history",
+					"when": "view == wanda.chat",
+					"group": "navigation@2"
+				}
+			],
+			"editor/context": [
+				{
+					"command": "wanda.addToChat",
+					"when": "editorHasSelection",
+					"group": "1_wanda"
+				}
+			]
+		},
+		"configuration": {
+			"title": "Wanda",
+			"properties": {
+				"wanda.customAgents": {
+					"type": "object",
+					"scope": "machine",
+					"default": {},
+					"markdownDescription": "More agents that speak the Agent Client Protocol, by name. Example: `{ \"My Agent\": { \"command\": \"my-agent\", \"args\": [\"acp\"] } }`",
+					"additionalProperties": {
+						"type": "object",
+						"required": [
+							"command"
+						],
+						"properties": {
+							"command": {
+								"type": "string"
+							},
+							"args": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"env": {
+								"type": "object",
+								"additionalProperties": {
+									"type": "string"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"configurationDefaults": {
+			"workbench.startupEditor": "none"
+		}
+	}
+}

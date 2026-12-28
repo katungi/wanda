@@ -1,3 +1,8 @@
+Wanda
+Copyright (c) 2026 - present Daniel Katungi
+
+Wanda is a modified version of RSCode: it adds the agent chat, the onboarding, the Wanda themes and icons, and its own name.
+
 RSCode
 Copyright (c) 2026 - present Artur Rok
 

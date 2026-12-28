@@ -443,10 +443,10 @@ mod tests {
         let is_cli = |run_as_node: bool, args: &[&str]| super::is_cli_start(run_as_node, &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>());
         // code.sh on Linux and macOS, and the Git Bash one on Windows, which passes `cygpath -m`'s `/`.
         assert!(is_cli(true, &["rscode", "/usr/share/rscode/bin/../resources/app/out/cli.js", "folder"]));
-        assert!(is_cli(true, &["rscode", "/Applications/RSCode.app/Contents/Resources/app/out/cli.js"]));
-        assert!(is_cli(true, &["rscode.exe", "C:/RSCode/resources/app/out/cli.js", "--version"]));
+        assert!(is_cli(true, &["rscode", "/Applications/Wanda.app/Contents/Resources/app/out/cli.js"]));
+        assert!(is_cli(true, &["rscode.exe", "C:/Wanda/resources/app/out/cli.js", "--version"]));
         #[cfg(windows)]
-        assert!(is_cli(true, &["rscode.exe", r"C:\RSCode\bin\..\resources\app\out\cli.js", "folder"]));
+        assert!(is_cli(true, &["rscode.exe", r"C:\Wanda\bin\..\resources\app\out\cli.js", "folder"]));
         // An inherited variable: the folder is the app's to open.
         assert!(!is_cli(true, &["rscode", "/home/me/project"]));
         assert!(!is_cli(true, &["rscode", "--new-window", "/home/me/project"]));

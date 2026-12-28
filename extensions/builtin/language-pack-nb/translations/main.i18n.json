@@ -1,18 +1,18 @@
 {
 	"": [
-		"Norwegian Bokmål translations of the UI strings RSCode shows, keyed as VS Code 1.150.0's localize calls.",
+		"Norwegian Bokmål translations of the UI strings Wanda shows, keyed as VS Code 1.150.0's localize calls.",
 		"Do not edit a key: it is upstream's module and message key."
 	],
 	"version": "1.0.0",
 	"contents": {
 		"rscode/configuration": {
-			"extensions.stores": "RSCode: utvidelsesbutikkene, som søkes i samlet og spørres om en utvidelse i denne rekkefølgen. En installert utvidelse oppdateres bare fra butikken den kom fra. Produktets butikker er oppført som standard: en oppføring med `id` til en av dem endrer bare feltene den angir, og `\"enabled\": false` slår den av. Alle andre oppføringer legger til en butikk og trenger `type` og `url`. Bruk **Flytt opp** og **Flytt ned** i **Utvidelser: Administrer butikker...** for å angi prioritet. Den første aktiverte butikken som har den forespurte utvidelsen, brukes. Produktets butikker som mangler i denne listen, kommer først.",
-			"window.appIcon": "RSCode: utseendet til Dock-ikonet. Det følger systemets lyse eller mørke utseende; Finder og Launchpad beholder standardikonet.",
-			"window.appIcon.bars": "Tre skrå gradientstriper, rykket inn som kodelinjer, på svart bakgrunn.",
-			"window.appIcon.barsCream": "De tre stripene på kremfarget bakgrunn, svart i mørk modus.",
-			"window.appIcon.default": "RSCode-ikonet: en skrå blokkmarkør med to øyne på oransje bakgrunn.",
-			"window.glass.blur": "RSCode: KWins **uskarphetsstyrke** (Systeminnstillinger → Skrivebordseffekter → Uskarphet, `1` til `15`) mens et glasstema er aktivt. Lavere verdi gir mindre uskarphet; `0` lar skrivebordets innstilling være i fred. Skrivebordets egen verdi kommer tilbake når overstyringen er slutt. Bare KDE Plasma.",
-			"window.glass.opacity": "RSCode: prosentandelen av et glasstemas egen gjennomsiktighet som vinduet beholder. `100` beholder temaets farger; en lavere verdi slipper gjennom mer av skrivebordet bak uskarpheten. Påvirker bare et tema med gjennomskinnelig `modernUI.shellBackground`."
+			"extensions.stores": "Wanda: utvidelsesbutikkene, som søkes i samlet og spørres om en utvidelse i denne rekkefølgen. En installert utvidelse oppdateres bare fra butikken den kom fra. Produktets butikker er oppført som standard: en oppføring med `id` til en av dem endrer bare feltene den angir, og `\"enabled\": false` slår den av. Alle andre oppføringer legger til en butikk og trenger `type` og `url`. Bruk **Flytt opp** og **Flytt ned** i **Utvidelser: Administrer butikker...** for å angi prioritet. Den første aktiverte butikken som har den forespurte utvidelsen, brukes. Produktets butikker som mangler i denne listen, kommer først.",
+			"window.appIcon": "Wanda: utseendet til Dock-ikonet. Det følger systemets lyse eller mørke utseende; Finder og Launchpad beholder standardikonet.",
+			"window.appIcon.bars": "Tryllestaven på svart bakgrunn.",
+			"window.appIcon.barsCream": "En grønn tryllestav på kremfarget bakgrunn, mørkebrun i mørk modus.",
+			"window.appIcon.default": "Wanda-ikonet: en tryllestav og stjerner på grønn bakgrunn.",
+			"window.glass.blur": "Wanda: KWins **uskarphetsstyrke** (Systeminnstillinger → Skrivebordseffekter → Uskarphet, `1` til `15`) mens et glasstema er aktivt. Lavere verdi gir mindre uskarphet; `0` lar skrivebordets innstilling være i fred. Skrivebordets egen verdi kommer tilbake når overstyringen er slutt. Bare KDE Plasma.",
+			"window.glass.opacity": "Wanda: prosentandelen av et glasstemas egen gjennomsiktighet som vinduet beholder. `100` beholder temaets farger; en lavere verdi slipper gjennom mer av skrivebordet bak uskarpheten. Påvirker bare et tema med gjennomskinnelig `modernUI.shellBackground`."
 		},
 		"rscode/editor/comment": {
 			"blockCommentLines": "Veksle blokkommentar rundt linjer"
@@ -79,11 +79,11 @@
 			"manyUpdates": "{0} utvidelser har tilgjengelige oppdateringer.",
 			"noStoreForInstall": "Utvidelsen «{0}» kan ikke installeres fordi ingen utvidelsesbutikk er aktivert. Aktiver en i Utvidelser: Administrer butikker...",
 			"noStores": "Ingen butikker er aktivert.",
-			"notAvailable": "Ikke tilgjengelig i RSCode: {0}",
+			"notAvailable": "Ikke tilgjengelig i Wanda: {0}",
 			"oneUpdate": "1 utvidelse har en tilgjengelig oppdatering.",
 			"profileNotInstalled": "Utvidelser i profilen som ikke ble installert:\n{0}",
 			"publisherOnRegistry": "{0} på {1}",
-			"recommends": "RSCode anbefaler utvidelsen «{0}» fra «{1}».",
+			"recommends": "Wanda anbefaler utvidelsen «{0}» fra «{1}».",
 			"registryChanged": "Registeret ble endret under installasjonen. Velg utvidelsen på nytt.",
 			"signaturesOff": "Butikken «{0}» kontrollerer ikke lenger signaturer: utvidelsene installeres uten signaturkontroll.",
 			"signedCatalog": "Registeret «{0}» signerte katalogen. Vurder utgiverne separat.",
@@ -147,12 +147,9 @@
 			"command": "Importer fra VS Code (Stable eller Insiders), Cursor eller VSCodium...",
 			"copyFailed": "{0} Kopiering fra {1} mislyktes: {2}",
 			"done": "Importert fra {0}: {1} innstillinger, {2} hurtigtaster, {3} kodesnuttfiler, {4} oppføringer for grensesnittilstand, {5} nylig åpnede oppføringer; installerer {6} utvidelser fra Open VSX, ellers fra utvidelsesmappen til {0}.",
-			"import": "Importer",
 			"noSource": "Fant ingen brukerdata fra VS Code (Stable eller Insiders), Cursor eller VSCodium.",
 			"notInstalled": "Utvidelser fra {0} som ikke ble installert:\n{1}",
-			"notNow": "Ikke nå",
 			"nothing": "{0} har ingenting å importere.",
-			"offer": "Vil du importere innstillinger, hurtigtaster, kodesnutter og utvidelser fra VS Code (Stable eller Insiders), Cursor eller VSCodium?",
 			"recentlyOpened": "Nylig åpnet",
 			"selectContents": "Velg hva som skal importeres til gjeldende profil",
 			"selectSource": "Velg redigeringsprogrammet du vil importere fra",

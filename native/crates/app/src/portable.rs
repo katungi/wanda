@@ -67,7 +67,7 @@ fn default_data(exe: &Path, portable_name: Option<&str>, application_name: Optio
         return Some(exe.parent()?.join("data"));
     }
     let bundle = exe.parent()?.parent()?.parent()?;
-    let name = portable_name.map_or_else(|| format!("{}-portable-data", application_name.unwrap_or("rscode")), str::to_string);
+    let name = portable_name.map_or_else(|| format!("{}-portable-data", application_name.unwrap_or("wanda")), str::to_string);
     Some(bundle.parent()?.join(name))
 }
 
@@ -85,12 +85,12 @@ mod tests {
     #[test]
     fn the_default_folder_sits_beside_the_installation() {
         if cfg!(target_os = "macos") {
-            let exe = Path::new("/Apps/RSCode.app/Contents/MacOS/rscode");
+            let exe = Path::new("/Apps/Wanda.app/Contents/MacOS/wanda");
             assert_eq!(default_data(exe, None, Some("rscode")), Some(PathBuf::from("/Apps/rscode-portable-data")));
             assert_eq!(default_data(exe, Some("custom-data"), Some("rscode")), Some(PathBuf::from("/Apps/custom-data")));
         } else {
-            let exe = Path::new("/apps/RSCode/rscode.exe");
-            assert_eq!(default_data(exe, None, Some("rscode")), Some(PathBuf::from("/apps/RSCode/data")));
+            let exe = Path::new("/apps/Wanda/rscode.exe");
+            assert_eq!(default_data(exe, None, Some("rscode")), Some(PathBuf::from("/apps/Wanda/data")));
         }
     }
 

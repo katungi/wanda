@@ -799,7 +799,7 @@ mod tests {
 
     fn tree() -> ProcessItem {
         let host = process(300, "/x/bun /app/out-exthost/bootstrap-exthost.js --skipWorkspaceStorageLock", 3., 10. * BYTES_PER_MB, vec![process(400, "node /x/server.js", 0., 0., vec![])]);
-        process(100, "/Applications/RSCode.app/Contents/MacOS/rscode", 12.5, 150.4 * BYTES_PER_MB, vec![process(200, "/bin/zsh -l", 0., 0., vec![]), host])
+        process(100, "/Applications/Wanda.app/Contents/MacOS/wanda", 12.5, 150.4 * BYTES_PER_MB, vec![process(200, "/bin/zsh -l", 0., 0., vec![]), host])
     }
 
     fn ids(rows: &[Row]) -> Vec<RowId> {

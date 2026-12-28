@@ -8,7 +8,7 @@ set -uo pipefail
 # A packaged app (APP=<folder>/rscode) runs its own resources/app/extensions; the dev build the reference's.
 if [[ -z ${APP:-} ]]; then
   REF=$(cd upstream && pwd -P)
-  APP=$CARGO_TARGET_DIR/release/rscode
+  APP=$CARGO_TARGET_DIR/release/wanda
   export VSCODE_GPUI_EXTENSIONS=${VSCODE_GPUI_EXTENSIONS:-$REF/extensions}
 fi
 dir=$(mktemp -d)

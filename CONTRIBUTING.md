@@ -20,7 +20,7 @@ git clone --branch 1.151.0 --depth 1 https://github.com/microsoft/vscode upstrea
 (cd upstream && npx -y pnpm@12.26.0 install && npx -y pnpm@12.26.0 run compile)
 bun port/tools/build/build-exthost
 (cd native && cargo gc build --release -p app)
-native/target/release/rscode
+native/target/release/wanda
 ```
 
 `port/tools/macos/package-app` (macOS) and `port/tools/linux/package-linux` make the release app; their headers list the options. Run `port/tools/build/build-exthost` again after a change to `port/patches/` or `port/product.json`.

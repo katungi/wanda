@@ -152,7 +152,7 @@ fn a_failed_move_in_puts_the_installed_app_back() {
 #[ignore = "needs the packages of port/tools/release/update-check"]
 fn the_packaged_builds_verify_as_the_update_check_expects() {
     let packages = PathBuf::from(std::env::var("UPDATE_CHECK_PACKAGES").expect("UPDATE_CHECK_PACKAGES"));
-    let installed_n = packages.join("N/RSCode.app");
+    let installed_n = packages.join("N/Wanda.app");
     let dir = scratch("packages");
     // package-app names the zip by version and platform: the one zip in the package's folder.
     let zip = |name: &str| std::fs::read_dir(packages.join(name)).unwrap().map(|entry| entry.unwrap().path()).find(|path| path.extension().is_some_and(|ext| ext == "zip")).unwrap();
@@ -171,7 +171,7 @@ fn the_packaged_builds_verify_as_the_update_check_expects() {
 
     // The helper on an installed N whose update cannot move in: N is put back, still valid.
     std::fs::create_dir_all(dir.join("Applications")).unwrap();
-    let installed = dir.join("Applications/RSCode.app");
+    let installed = dir.join("Applications/Wanda.app");
     assert!(Command::new("ditto").arg(&installed_n).arg(&installed).status().unwrap().success());
     let mut exited = Command::new("true").spawn().unwrap();
     exited.wait().unwrap();
@@ -191,13 +191,13 @@ fn the_packaged_builds_verify_as_the_update_check_expects() {
     apply_update(&args).unwrap();
     verify_signature(&installed, &installed_n).unwrap();
     assert_eq!(version(&installed), "1.148.0");
-    assert!(!dir.join("Applications/.RSCode.app.old").exists());
+    assert!(!dir.join("Applications/.Wanda.app.old").exists());
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn the_update_relaunches_through_launch_services() {
-    let app = Path::new("/Applications/RSCode Insiders.app");
+    let app = Path::new("/Applications/Wanda Insiders.app");
     let dir = scratch("launch");
     let cwd = dir.join("start here");
     std::fs::create_dir(&cwd).unwrap();
@@ -211,5 +211,5 @@ fn the_update_relaunches_through_launch_services() {
     assert_eq!(std::fs::read_to_string(Path::new(reference).join("marker")).unwrap(), "original");
     std::fs::remove_dir_all(dir).unwrap();
     assert_eq!(command.get_program(), "/usr/bin/open");
-    assert_eq!(command.get_args().collect::<Vec<_>>(), ["-n", "-a", "/Applications/RSCode Insiders.app", "--args", "--user-data-dir", "test profile", "--args"]);
+    assert_eq!(command.get_args().collect::<Vec<_>>(), ["-n", "-a", "/Applications/Wanda Insiders.app", "--args", "--user-data-dir", "test profile", "--args"]);
 }
