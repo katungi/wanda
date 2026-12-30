@@ -8,7 +8,7 @@ const hosts = /(?:^|\.)(?:claude\.ai|claude\.com|anthropic\.com)$/;
 /** Where the browser is not handed to the system, it can be a child of the agent: ending a sign-in must not close it. */
 const alone = process.platform !== 'darwin';
 // eslint-disable-next-line no-control-regex
-const plain = text => text.replaceAll(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+const plain = text => text.replaceAll(/\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '');
 
 /** The sign-in page in what the command printed, only if it is one of the maker's own. */
 function signInLink(output) {
@@ -115,7 +115,7 @@ class SignIn {
 	submit(text) {
 		const code = typeof text === 'string' ? text.trim() : '';
 		// Two halves on one printable line: anything more could answer a question the user does not see.
-		if (!this.link || code.length > maxCode || !/^[\x21-\x7e]+$/.test(code) || !/^[^#]+#[^#]+$/.test(code)) {
+		if (!this.link || code.length > maxCode || !/^[\u0021-\u007e]+$/.test(code) || !/^[^#]+#[^#]+$/.test(code)) {
 			return false;
 		}
 		this.attempt.answered = true;

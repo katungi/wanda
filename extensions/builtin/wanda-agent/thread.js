@@ -592,6 +592,6 @@ function unwrap(command) {
 	return quote === '"' ? inner.replaceAll(/\\(["\\$`])/g, '$1') : quote ? inner.replaceAll(`'\\''`, `'`) : command;
 }
 // eslint-disable-next-line no-control-regex
-const clip = text => { const plain = text.replaceAll(/\x1b\[[0-9;?]*[A-Za-z]/g, ''); return plain.length > maxOutput ? `…${plain.slice(-maxOutput)}` : plain; };
+const clip = text => { const plain = text.replaceAll(/\u001b\[[0-9;?]*[A-Za-z]/g, ''); return plain.length > maxOutput ? `…${plain.slice(-maxOutput)}` : plain; };
 
 module.exports = { Thread };

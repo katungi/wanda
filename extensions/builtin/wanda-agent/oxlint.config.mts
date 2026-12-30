@@ -17,7 +17,6 @@ export default defineConfig({
 		'typescript/no-require-imports': 'off',
 		'typescript/use-unknown-in-catch-callback-variable': 'off',
 		'unicorn/consistent-function-scoping': 'off',
-		'unicorn/no-hex-escape': 'off',
 		'unicorn/numeric-separators-style': 'off',
 	},
 });
