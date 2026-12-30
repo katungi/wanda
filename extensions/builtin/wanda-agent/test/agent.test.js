@@ -78,7 +78,7 @@ test('closing during the start ends the process too', async () => {
 test('closing again waits for the end that is under way', async () => {
 	const { acp } = client(['stubborn']);
 	const { pid } = await acp.request('pids');
-	acp.dispose();
+	void acp.dispose();
 	await stopsDone();
 	expect(alive(pid)).toBe(false);
 });
@@ -263,7 +263,7 @@ test('asks again when the command says the code is not whole', async () => {
 
 test('cancelling ends the command', async () => {
 	const { it, start } = signIn(['stubborn']);
-	start();
+	void start();
 	await until(() => it.link);
 	const { pid } = it.attempt.child;
 	await it.cancel();

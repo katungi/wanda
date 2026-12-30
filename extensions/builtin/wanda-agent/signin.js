@@ -79,7 +79,7 @@ class SignIn {
 		return new Promise((resolve, reject) => {
 			const child = attempt.child = start(launch);
 			let output = '', late = false;
-			const timer = setTimeout(() => { late = true; stopTree(child, this.host.grace, alone); }, this.host.timeout ?? 10 * 60_000);
+			const timer = setTimeout(() => { late = true; void stopTree(child, this.host.grace, alone); }, this.host.timeout ?? 10 * 60_000);
 			attempt.forget = () => { output = ''; };
 			const read = text => {
 				output = (output + text).slice(-maxOutput);

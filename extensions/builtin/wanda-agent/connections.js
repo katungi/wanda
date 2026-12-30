@@ -89,7 +89,7 @@ class Connections {
 				throw new AcpError(`${agent.name} speaks another version of the Agent Client Protocol than Wanda. Update ${agent.name} or Wanda.`, 'version');
 			}
 		} catch (error) {
-			client.dispose(error);
+			void client.dispose(error);
 			throw error;
 		} finally {
 			clearTimeout(timeout);

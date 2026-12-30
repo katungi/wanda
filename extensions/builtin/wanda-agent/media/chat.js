@@ -103,7 +103,7 @@
 	const modeButton = h('button.pill.mode', { onclick: () => toggleMenu('mode', modeButton, modeMenu) });
 	const modelButton = h('button.ghost.model', { onclick: () => toggleMenu('model', modelButton, modelMenu) });
 	const usage = h('span.usage');
-	const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { addImages([...picker.files]); picker.value = ''; } });
+	const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { void addImages([...picker.files]); picker.value = ''; } });
 	const imageButton = h('button.ghost.square', { title: 'Attach Image', onclick: () => picker.click() }, icon('image'));
 	const sendButton = h('button.send', { onclick: () => state.running && !hasDraft() ? post('stop') : submit() });
 	const composer = h('div.composer', null, chips, input, h('div.tools', null, modeButton, modelButton, h('span.grow'), usage, imageButton, picker, sendButton));
@@ -417,10 +417,10 @@
 	}
 	input.addEventListener('paste', event => {
 		const pasted = [...event.clipboardData.files];
-		if (pasted.length) { event.preventDefault(); addImages(pasted); }
+		if (pasted.length) { event.preventDefault(); void addImages(pasted); }
 	});
 	composer.addEventListener('dragover', event => event.preventDefault());
-	composer.addEventListener('drop', event => { if (event.dataTransfer.files.length) { event.preventDefault(); addImages([...event.dataTransfer.files]); } });
+	composer.addEventListener('drop', event => { if (event.dataTransfer.files.length) { event.preventDefault(); void addImages([...event.dataTransfer.files]); } });
 	composer.addEventListener('mousedown', event => { if (event.target === composer || event.target.classList.contains('tools')) { event.preventDefault(); input.focus(); } });
 	input.addEventListener('input', () => { remember(); grow(); drawComposer(); suggest(); });
 	input.addEventListener('keydown', event => {
