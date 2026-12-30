@@ -10,7 +10,6 @@ export default defineConfig({
 		// Not evaluated yet.
 		'no-promise-executor-return': 'off',
 		'no-undef': 'off',
-		'no-unused-expressions': 'off',
 		'quality/no-array-filter-map': 'off',
 		'typescript/no-floating-promises': 'off',
 		'typescript/no-require-imports': 'off',

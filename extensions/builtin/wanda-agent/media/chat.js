@@ -89,6 +89,7 @@
 	const drafts = saved.drafts ?? {};
 	let files = [], images = [];
 	const expanded = new Set();
+	const toggle = key => { if (!expanded.delete(key)) { expanded.add(key); } };
 
 	// Layout
 
@@ -192,7 +193,7 @@
 	/** A quiet one-line row that opens to show `body()`. */
 	function disclosure(key, label, body, { busy } = {}) {
 		const open = expanded.has(key);
-		const head = h('button.line', { ariaExpanded: String(open), onclick: () => { expanded.has(key) ? expanded.delete(key) : expanded.add(key); wrap.replaceWith(disclosure(key, label, body, { busy })); } }, h(busy ? 'span.shimmer' : 'span', null, ...(Array.isArray(label) ? label.map(part => typeof part === 'string' ? part : part.cloneNode(true)) : [label])), icon('right'));
+		const head = h('button.line', { ariaExpanded: String(open), onclick: () => { toggle(key); wrap.replaceWith(disclosure(key, label, body, { busy })); } }, h(busy ? 'span.shimmer' : 'span', null, ...(Array.isArray(label) ? label.map(part => typeof part === 'string' ? part : part.cloneNode(true)) : [label])), icon('right'));
 		const wrap = h(open ? 'div.disclosure.open' : 'div.disclosure', null, head, open && body());
 		return wrap;
 	}
@@ -305,7 +306,7 @@
 				const name = `${key}/${i}`;
 				const open = item.ask || !expanded.has(name);
 				const card = h('div.card.edit', null,
-					h('div.card-head.clickable', { onclick: () => { expanded.has(name) ? expanded.delete(name) : expanded.add(name); drawTool(element, item, key); } }, icon('file'),
+					h('div.card-head.clickable', { onclick: () => { toggle(name); drawTool(element, item, key); } }, icon('file'),
 						h('button.name', { title: diff.path, onclick: event => { event.stopPropagation(); post('review', { path: diff.path }); } }, baseName(diff.path)),
 						h('span.counts', null, diff.add ? h('span.good', null, `+${diff.add}`) : undefined, diff.del ? h('span.bad', null, `−${diff.del}`) : undefined), h('span.grow'), outcome, icon(open ? 'down' : 'right')),
 					open && diffView(diff), i === item.diffs.length - 1 && item.ask && permission(item));
@@ -316,7 +317,7 @@
 		if (item.kind === 'execute' || item.command) {
 			const open = expanded.has(key) || busy || item.ask;
 			element.replaceChildren(h('div.card.command', null,
-				h('div.card-head.clickable', { onclick: () => { expanded.has(key) ? expanded.delete(key) : expanded.add(key); drawTool(element, item, key); } }, icon('terminal'),
+				h('div.card-head.clickable', { onclick: () => { toggle(key); drawTool(element, item, key); } }, icon('terminal'),
 					h(busy ? 'span.command-text.shimmer' : 'span.command-text', { title: item.command ?? item.title }, item.command ?? toolTitle(item)), outcome, icon(open ? 'down' : 'right')),
 				item.ask && item.about && h('div.about', null, item.about),
 				open && item.output && item.output !== item.about ? h('pre.output', null, item.output) : undefined, item.ask && permission(item)));
@@ -335,7 +336,7 @@
 		const open = expanded.has('changes');
 		changesBar.replaceChildren(
 			h('div.changes-head', null,
-				h('button.line', { ariaExpanded: String(open), onclick: () => { open ? expanded.delete('changes') : expanded.add('changes'); drawChanges(); } }, icon(open ? 'down' : 'right'), h('span', null, plural(total, 'File'))), h('span.grow'),
+				h('button.line', { ariaExpanded: String(open), onclick: () => { toggle('changes'); drawChanges(); } }, icon(open ? 'down' : 'right'), h('span', null, plural(total, 'File'))), h('span.grow'),
 				h('button.ghost', { disabled: state.running, onclick: () => post('undo') }, 'Undo', h('span.wide', null, ' All')), h('button.ghost', { onclick: () => post('keep') }, 'Keep', h('span.wide', null, ' All')), h('button.secondary.small', { onclick: () => post('review') }, 'Review')),
 			open ? h('div.changes-list', null, changes.map(change => h('div.change', { onclick: () => post('review', { path: change.path }), title: change.path }, icon('file'), h('span.name', null, change.name), h('span.dim.folder', null, change.folder), h('span.grow'),
 				h('span.counts', null, change.add ? h('span.good', null, `+${change.add}`) : undefined, change.del ? h('span.bad', null, `−${change.del}`) : undefined),
