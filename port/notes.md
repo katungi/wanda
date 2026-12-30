@@ -1825,3 +1825,15 @@ Decision (Artur, 2026-12-24): RSCode has the command of the extension codezombie
 - A `.gitignore` that is a symbolic link gets an error, where the extension writes through it: Git does not read such a file, and a link in a cloned repository can lead out of the workspace folder.
 - Trap: some templates are symbolic links in the archive (Clojure, Fortran and Octave). `exthost/src/targz.rs::Package::files` gives them the contents of their target.
 - Check: `port/tools/checks/cargo-test -p app add_gitignore`.
+
+## Wanda's agents: ending a process, and signing in without a terminal
+
+`extensions/builtin/wanda-agent` runs each agent as a process that speaks the Agent Client Protocol. Upstream has no such extension.
+
+- An agent ends with everything it started: SIGTERM to its process group and to its descendants outside the group, then SIGKILL after 3 s (`processes.js` `stopTree`). Zed kills the process group at once with SIGKILL (`crates/util/src/process.rs` `Child::kill`); execa asks first and forces later (`lib/terminate/kill.js` `forceKillAfterDelay`). Wanda asks first, so an agent can save its session. The extension host gives `deactivate` 5 s, which bounds the delay.
+- Stop closes an agent that does not end its turn in 15 s (`thread.js` `Thread.stop`). The process is shared, so its other chats end too and say why.
+- What an agent sends is checked for the fields the chat reads (`validate.js`), and one message may have 16 MB. An unknown kind of update passes, because the protocol grows.
+- A model is remembered for the user, a permission mode only for its folder, and one that works without asking is never remembered (`preferences.js`).
+- Sign In to Claude Code runs the official `claude auth login` over pipes (`signin.js`). Claude Code opens the browser and keeps the credential; Wanda reads only the link, opens it only on Anthropic's hosts, and passes a pasted code to the command's input. Zed runs an agent's login in a terminal tab (`crates/agent_servers/src/acp.rs` `terminal_auth_task`); t3code runs the same command behind its own interface (`apps/server/src/provider/ClaudeAuth.ts`), which Wanda follows, with the terminal as the fallback.
+- Trap: Claude Code asks again after a code that is not whole and exits only after one that is wrong, so waiting for its exit alone hangs.
+- Trap: on macOS, Bun 1.3 starts children that end at once without output when the parent has more than 10,240 files open. `bun test extensions/builtin` from the root does that in a checkout with `upstream/`, because it scans it. Run `bun test ./extensions/builtin/wanda-agent/test/agent.test.js`; the CI job that runs all of them has no `upstream/`.

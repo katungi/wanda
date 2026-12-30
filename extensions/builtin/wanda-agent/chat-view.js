@@ -4,8 +4,10 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { detect, listAgents } = require('./agents.js');
+const { detect, listAgents, locate } = require('./agents.js');
 const { Connections } = require('./connections.js');
+const { stopsDone } = require('./processes.js');
+const { SignIn } = require('./signin.js');
 const { Thread } = require('./thread.js');
 const { page } = require('./page.js');
 
@@ -22,6 +24,12 @@ class ChatView {
 		this.folder = path.join(storage, 'chats', crypto.createHash('sha256').update(this.cwd ?? '').digest('hex').slice(0, 16));
 		this.connections = new Connections({ storage, extensionDir: context.extensionPath, version: context.extension.packageJSON.version, log: text => this.log.appendLine(text) });
 		this.threads = new Map();
+		/** The sign-in of the only agent that has one here. */
+		this.signIn = new SignIn({
+			launch: async () => ({ ...await locate(this.agent('claude')), cwd: os.homedir() }),
+			check: async () => (await this.refreshAgents()).find(info => info.id === 'claude') ?? {},
+			changed: () => this.sendSignIn(),
+		});
 		this.index = context.workspaceState.get('threads', []);
 		this.detected = context.globalState.get('detected', []);
 		this.dirty = new Map();
@@ -34,7 +42,13 @@ class ChatView {
 			vscode.window.onDidChangeActiveTextEditor(() => this.sendActiveFile()),
 			vscode.workspace.onDidChangeWorkspaceFolders(() => { this.cwd ??= vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; this.sendState(); }),
 			vscode.workspace.onDidGrantWorkspaceTrust(() => this.warm()),
-			{ dispose: () => { clearTimeout(this.timer); this.connections.dispose(); } });
+			{ dispose: () => clearTimeout(this.timer) });
+	}
+
+	/** Ends every process Wanda started. The extension host waits for it before it exits. */
+	async close() {
+		await Promise.all([this.signIn.cancel(), this.connections.dispose()]);
+		await stopsDone();
 	}
 
 	// The threads' host
@@ -42,8 +56,14 @@ class ChatView {
 	trusted() { return vscode.workspace.isTrusted; }
 	agents() { return listAgents(vscode.workspace.getConfiguration('wanda').get('customAgents')); }
 	agent(id) { return this.agents().find(agent => agent.id === id); }
-	preferences(agentId) { return this.context.globalState.get(`preferences.${agentId}`, {}); }
-	savePreference(agentId, id, value) { return this.context.globalState.update(`preferences.${agentId}`, { ...this.preferences(agentId), [id]: value }); }
+	preferences(agentId) {
+		const saved = state => state.get(`preferences.${agentId}`, {});
+		return { user: saved(this.context.globalState), folder: saved(this.context.workspaceState) };
+	}
+	savePreference(agentId, id, value, everywhere) {
+		const { user, folder } = this.preferences(agentId);
+		return (everywhere ? this.context.globalState : this.context.workspaceState).update(`preferences.${agentId}`, { ...(everywhere ? user : folder), [id]: value });
+	}
 
 	/** Streaming changes a chat many times a second, so the panel hears about them together. */
 	changed(thread, what, index) {
@@ -71,7 +91,7 @@ class ChatView {
 
 	save(thread) {
 		this.saving = this.saving.then(async () => {
-			if (thread.empty) { return; }
+			if (thread.empty || this.threads.get(thread.id) !== thread) { return; } // A deleted chat still ends its turn.
 			await fs.promises.mkdir(this.folder, { recursive: true });
 			const file = path.join(this.folder, `${thread.id}.json`);
 			await fs.promises.writeFile(`${file}.tmp`, JSON.stringify(thread), { mode: 0o600 });
@@ -131,15 +151,16 @@ class ChatView {
 
 	async deleteThread(id) {
 		this.index = this.index.filter(entry => entry.id !== id);
-		await this.context.workspaceState.update('threads', this.index);
-		await fs.promises.rm(path.join(this.folder, `${path.basename(id)}.json`), { force: true });
 		const thread = this.threads.get(id);
+		this.threads.delete(id);
 		if (thread) {
-			thread.save = () => { };
 			thread.close();
-			this.threads.delete(id);
 			if (thread === this.current) { this.current = this.create(); this.sendThread(); }
 		}
+		await this.saving; // One that had begun would write the file, and the list, again.
+		this.index = this.index.filter(entry => entry.id !== id);
+		await this.context.workspaceState.update('threads', this.index);
+		await fs.promises.rm(path.join(this.folder, `${path.basename(id)}.json`), { force: true });
 		this.sendState();
 	}
 
@@ -206,13 +227,14 @@ class ChatView {
 		const agent = this.agent(current.agentId);
 		const cached = this.context.globalState.get(`options.${current.agentId}`);
 		if (current.options.length || current.mode) {
-			const options = { mode: current.mode, options: current.options.filter(option => option.category !== 'mode') };
-			if (JSON.stringify(options) !== JSON.stringify(cached)) {
-				this.context.globalState.update(`options.${current.agentId}`, options);
+			const options = current.options.filter(option => option.category !== 'mode');
+			if (JSON.stringify({ options }) !== JSON.stringify(cached)) {
+				this.context.globalState.update(`options.${current.agentId}`, { options });
 			}
-			this.shownOptions = options;
+			this.shownOptions = { mode: current.mode, options };
 		} else {
-			this.shownOptions = cached ?? { options: [] };
+			// The mode is another chat's, so it waits for this one's.
+			this.shownOptions = { options: cached?.options ?? [] };
 		}
 		if (this.view) { this.view.badge = current.permissions.size ? { value: current.permissions.size, tooltip: 'Waiting for your answer' } : undefined; }
 		this.post({
@@ -222,6 +244,11 @@ class ChatView {
 			agents: this.offered().map(({ id, name }) => ({ id, name, installed: this.detected.find(info => info.id === id)?.installed ?? true })),
 			history: this.index, open: !!this.cwd, trusted: this.trusted(),
 		});
+	}
+
+	/** The page hears that there is a link, not the link. */
+	sendSignIn() {
+		this.post({ type: 'signIn', signIn: this.signIn.state });
 	}
 
 	sendActiveFile() {
@@ -254,6 +281,7 @@ class ChatView {
 			case 'ready':
 				this.pageReady = true;
 				this.sendThread();
+				this.sendSignIn();
 				this.sendPending();
 				this.warm();
 				return this.refreshAgents();
@@ -273,11 +301,42 @@ class ChatView {
 			case 'open': return this.open(message.href);
 			case 'copy': return vscode.env.clipboard.writeText(message.text);
 			case 'search': return this.post({ type: 'files', query: message.query, files: await this.search(message.query) });
-			case 'login': return this.runInTerminal(this.agent(current.agentId)?.login);
+			case 'login': return this.setUp(current.agentId, true);
+			case 'signIn':
+				if (message.instead) { await this.signIn.cancel(); }
+				return this.signInTo('claude', message.method);
+			case 'signInCode': return this.signIn.submit(message.code) || vscode.window.showErrorMessage('That is not a sign-in code. Copy the whole code from the browser.');
+			case 'signInOpen': return this.signIn.link && vscode.env.openExternal(this.signIn.link);
+			case 'signInCopy': return this.signIn.link && vscode.env.clipboard.writeText(this.signIn.link);
+			case 'signInCancel': return this.signIn.cancel();
+			case 'signInTerminal': await this.signIn.cancel(); return this.runInTerminal(this.agent('claude').login);
 			case 'setup': return vscode.commands.executeCommand('wanda.onboarding');
 			case 'openFolder': return vscode.commands.executeCommand('workbench.action.files.openFolder');
 			case 'trust': return vscode.commands.executeCommand('workbench.trust.manage');
 		}
+	}
+
+	/** Makes an agent ready: the sign-in in the chat where there is one, otherwise its own command in a terminal. */
+	async setUp(id, login) {
+		const agent = this.agent(id);
+		if (login && agent?.signIn) {
+			vscode.commands.executeCommand('wanda.chat.focus');
+			return this.signInTo(id);
+		}
+		this.runInTerminal(login ? agent?.login : agent?.install);
+	}
+
+	/** @returns {Promise<{phase: string, account?: string, error?: string}>} how it ended */
+	async signInTo(id, method = 'subscription') {
+		const args = this.agent(id)?.signIn?.[method];
+		if (!args) { return { phase: 'failed' }; }
+		const state = await this.signIn.start(args);
+		// A process that started signed out would go on saying so.
+		if (state.phase === 'done' && ![...this.threads.values()].some(thread => thread.agentId === id && thread.running)) {
+			await this.connections.stop(id);
+			this.warm();
+		}
+		return state;
 	}
 
 	runInTerminal(command) {

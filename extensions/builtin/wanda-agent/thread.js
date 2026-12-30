@@ -2,10 +2,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
+const { AcpError } = require('./acp.js');
 const { summarize } = require('./diff.js');
+const { carried, followsUser, unrestricted } = require('./preferences.js');
+const { validModes, validOption } = require('./validate.js');
 
 const maxOutput = 40_000;
 const maxTrackedFile = 2 << 20;
+/** How long an agent may take to end its turn once asked. */
+const stopTimeout = 15_000;
 const readText = async file => {
 	try {
 		const stat = await fs.promises.stat(file);
@@ -17,7 +22,7 @@ const readText = async file => {
 
 /**
  * One chat: turns what an agent sends into the items the panel draws, and remembers what its edits replaced.
- * `host` supplies { agent(id), connections, cwd, trusted(), preferences(agentId), savePreference(agentId, id, value), changed(thread, what), save(thread) }.
+ * `host` supplies { agent(id), connections, cwd, trusted(), preferences(agentId), savePreference(agentId, id, value, everywhere), stopTimeout?, changed(thread, what), save(thread) }.
  */
 class Thread {
 	constructor(host, saved) {
@@ -98,11 +103,14 @@ class Thread {
 			}
 		}
 		session ??= await client.request('session/new', { cwd, mcpServers: [] });
+		if (typeof session.sessionId !== 'string') {
+			throw new Error(`${agent.name} did not start a chat.`);
+		}
 		this.connection = connection;
 		this.sessionId = session.sessionId;
 		this.setConfig(session);
 		connection.attach(this.sessionId, this);
-		for (const [id, value] of Object.entries(this.host.preferences(this.agentId))) {
+		for (const [id, value] of carried(this.host.preferences(this.agentId), this.mode?.id === '$mode' ? [...this.options, this.mode] : this.options)) {
 			await this.configure(id, value, false).catch(() => { /* the agent dropped this choice */ });
 		}
 		this.setProgress('');
@@ -117,12 +125,12 @@ class Thread {
 
 	setConfig({ configOptions, modes }) {
 		if (Array.isArray(configOptions)) {
-			this.options = configOptions.filter(option => option?.type === 'select').map(option => ({
+			this.options = configOptions.filter(option => option?.type === 'select' && validOption(option)).map(option => ({
 				id: option.id, name: option.name, category: option.category, value: option.currentValue,
 				values: (option.options ?? []).flatMap(value => value.options ? value.options.map(inner => ({ ...inner, group: value.name })) : [value]).map(({ value, name, description, group }) => ({ value, name, description, group })),
 			}));
 		}
-		if (modes?.availableModes) {
+		if (validModes(modes)) {
 			this.modes = { value: modes.currentModeId, values: modes.availableModes.map(({ id, name, description }) => ({ value: id, name, description })) };
 		}
 		this.host.changed(this, 'state');
@@ -153,7 +161,8 @@ class Thread {
 			this.setConfig(result);
 		}
 		if (remember) {
-			this.host.savePreference(this.agentId, id, value);
+			// Undefined forgets the one before: the next chat starts as the agent does by itself.
+			this.host.savePreference(this.agentId, id, unrestricted(option.values.find(candidate => candidate.value === value)) ? undefined : value, followsUser(option));
 		}
 	}
 
@@ -181,8 +190,13 @@ class Thread {
 		this.host.save(this);
 		let failed = false;
 		try {
-			await this.ensure();
+			// Nothing was asked of the agent yet, so stopping need not wait until it runs.
+			const opened = this.ensure();
+			opened.catch(() => { /* the race reports it, unless the user stopped first */ });
+			await Promise.race([opened, new Promise(resolve => { this.abandon = resolve; })]);
+			this.abandon = undefined;
 			if (!this.stopping) {
+				this.prompting = true;
 				const result = await this.connection.client.request('session/prompt', { sessionId: this.sessionId, prompt: this.prompt(message) });
 				const notes = { max_tokens: 'The agent reached its output limit.', max_turn_requests: 'The agent reached its step limit.', refusal: 'The agent declined to continue.' };
 				if (notes[result.stopReason]) {
@@ -190,11 +204,18 @@ class Thread {
 				}
 			}
 		} catch (error) {
-			failed = true;
-			if (error.code !== 'disposed') {
+			// The user asked for the end, so a message to send next still goes out.
+			failed = !this.stopping || error.code === 'disposed';
+			if (!failed) {
+				this.push({ k: 'note', text: error.message });
+			} else if (error.code !== 'disposed') {
 				this.fail(error);
 			}
 		}
+		this.abandon = undefined;
+		this.prompting = false;
+		clearTimeout(this.stopTimer);
+		this.stopTimer = undefined;
 		await this.settling;
 		for (const [id] of this.permissions) {
 			this.answer(id, undefined);
@@ -204,8 +225,9 @@ class Thread {
 		this.updated = Date.now();
 		this.host.changed(this, 'state');
 		this.host.save(this);
-		if (this.queue.length && !failed && (!this.stopping || this.sendNext)) {
-			this.sendNext = false;
+		const next = !this.stopping || this.sendNext;
+		this.sendNext = false;
+		if (this.queue.length && !failed && next) {
 			return this.run(this.queue.shift());
 		}
 	}
@@ -236,8 +258,13 @@ class Thread {
 		for (const [id] of this.permissions) {
 			this.answer(id, undefined);
 		}
-		if (this.connection && this.ready) {
-			this.connection.client.notify('session/cancel', { sessionId: this.sessionId });
+		this.abandon?.();
+		if (this.prompting && this.connection) {
+			const { client } = this.connection;
+			client.notify('session/cancel', { sessionId: this.sessionId });
+			// Its process is all that is left to stop, which its other chats share: they hear why.
+			const name = this.host.agent(this.agentId)?.name ?? 'The agent';
+			this.stopTimer ??= setTimeout(() => client.dispose(new AcpError(`${name} did not stop when asked, so Wanda closed it. It starts again with your next message.`, 'unresponsive')), this.host.stopTimeout ?? stopTimeout);
 		}
 	}
 
@@ -509,6 +536,7 @@ class Thread {
 		if (index < 0 || this.stopping) {
 			return Promise.resolve({ outcome: 'cancelled' });
 		}
+		this.answer(id, undefined); // An agent that asks twice about one step waits for the last question only.
 		this.items[index].ask = options.map(({ optionId, name, kind }) => ({ id: optionId, name, kind }));
 		this.host.changed(this, 'item', index);
 		this.host.changed(this, 'state');

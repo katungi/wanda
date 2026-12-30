@@ -23,7 +23,9 @@
 		"onStartupFinished",
 		"onCommand:wanda.agents.detect",
 		"onCommand:wanda.agents.choose",
-		"onCommand:wanda.agents.run"
+		"onCommand:wanda.agents.run",
+		"onCommand:wanda.agents.signIn",
+		"onCommand:wanda.agents.cancelSignIn"
 	],
 	"capabilities": {
 		"untrustedWorkspaces": {

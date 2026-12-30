@@ -46,10 +46,7 @@ class Onboarding {
 			}
 			case 'agent': return this.chat.setAgent(message.id);
 			case 'refresh': return this.refresh();
-			case 'run': {
-				const agent = this.chat.agent(message.id);
-				return this.chat.runInTerminal(message.login ? agent?.login : agent?.install);
-			}
+			case 'run': return this.chat.setUp(message.id, message.login);
 			case 'look': {
 				await vscode.workspace.getConfiguration('window').update('autoDetectColorScheme', message.look === 'system' || undefined, vscode.ConfigurationTarget.Global);
 				if (message.look !== 'system') {

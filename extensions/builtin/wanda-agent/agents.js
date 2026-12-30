@@ -8,11 +8,13 @@ const path = require('node:path');
 /**
  * `adapter`: the agent speaks ACP through a package pinned by adapters/<name>/bun.lock. It is fetched on first use,
  * not shipped, because the Claude Agent SDK's license does not allow Wanda to redistribute it.
+ * `signIn`: the ways to run its own sign-in from the chat (signin.js). The others sign in with `login` in a terminal.
  */
 const known = [
 	{
 		id: 'claude', name: 'Claude Code', plan: 'Claude Pro, Max, Team or API', bin: 'claude', adapter: { name: 'claude', entry: '@agentclientprotocol/claude-agent-acp/dist/index.js', bin: 'CLAUDE_CODE_EXECUTABLE' },
 		install: 'curl -fsSL https://claude.ai/install.sh | bash', login: 'claude auth login',
+		signIn: { subscription: ['auth', 'login', '--claudeai'], console: ['auth', 'login', '--console'], sso: ['auth', 'login', '--sso'] },
 		status: { args: ['auth', 'status'], read: text => { const status = JSON.parse(text); return { signedIn: !!status.loggedIn, account: status.subscriptionType && title(status.subscriptionType) }; } }
 	},
 	{
@@ -86,12 +88,22 @@ function listAgents(custom = {}) {
 	return [...known, ...Object.entries(custom).filter(([, agent]) => typeof agent?.command === 'string').map(([name, agent]) => ({ id: `custom:${name}`, name, plan: agent.command, bin: agent.command, args: agent.args ?? [], env: agent.env }))];
 }
 
+/** The agent's own command and what to run it with. */
+async function locate(agent) {
+	const env = { ...await agentEnv(), ...agent.env };
+	const command = await which(agent.bin, env.PATH);
+	if (!command) {
+		throw Object.assign(new Error(`${agent.name} is not installed.`), { code: 'missing' });
+	}
+	return { command, env };
+}
+
 /** What the pickers show: whether each agent is installed and signed in. */
 async function detect(agents) {
 	const env = await agentEnv();
 	return Promise.all(agents.map(async agent => {
 		const file = await which(agent.bin, env.PATH);
-		const info = { id: agent.id, name: agent.name, plan: agent.plan, install: agent.install, login: agent.login, installed: !!file };
+		const info = { id: agent.id, name: agent.name, plan: agent.plan, install: agent.install, login: agent.login, signIn: !!agent.signIn, installed: !!file };
 		if (file && agent.status) {
 			const text = await output(file, agent.status.args, env);
 			try {
@@ -134,11 +146,7 @@ const installing = new Map();
 
 /** The command that starts `agent` as an ACP server. */
 async function launch(agent, { storage, extensionDir, cwd, onProgress }) {
-	const env = { ...await agentEnv(), ...agent.env };
-	const file = await which(agent.bin, env.PATH);
-	if (!file) {
-		throw Object.assign(new Error(`${agent.name} is not installed.`), { code: 'missing' });
-	}
+	const { command: file, env } = await locate(agent);
 	if (agent.id === 'gemini' && !/--acp\b/.test(await output(file, ['--help'], env) ?? '--acp')) {
 		throw Object.assign(new Error('This version of Gemini CLI is too old to work with Wanda. Update it and try again.'), { code: 'missing' });
 	}
@@ -154,4 +162,4 @@ async function launch(agent, { storage, extensionDir, cwd, onProgress }) {
 	return { command: process.execPath, args: [entry], env: { ...env, [bin]: file }, cwd };
 }
 
-module.exports = { listAgents, detect, launch };
+module.exports = { listAgents, detect, launch, locate };

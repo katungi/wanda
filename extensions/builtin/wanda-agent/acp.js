@@ -1,6 +1,9 @@
 'use strict';
 // A client for the Agent Client Protocol (https://agentclientprotocol.com): JSON-RPC over an agent's stdio, one message per line.
-const { spawn } = require('node:child_process');
+const { start, stopTree } = require('./processes.js');
+
+/** Far more than an agent has to say at once, images included. */
+const maxMessage = 16 << 20;
 
 class AcpError extends Error {
 	constructor(message, code, data) {
@@ -13,29 +16,61 @@ class AcpError extends Error {
 class AcpClient {
 	/**
 	 * @param {{command: string, args: string[], env: Record<string, string>, cwd: string}} launch
-	 * @param {{onNotification(method: string, params: any): void, onRequest(method: string, params: any): Promise<any>, onExit(error: AcpError): void}} handlers
+	 * @param {{onNotification(method: string, params: any): void, onRequest(method: string, params: any): Promise<any>, onExit(error: AcpError): void, onError?(error: Error): void}} handlers
+		 * @param {{maxMessage?: number, grace?: number}} [limits]
 	 */
-	constructor(launch, handlers) {
+	constructor(launch, handlers, limits = {}) {
 		this.handlers = handlers;
+		this.limits = { maxMessage, ...limits };
 		this.pending = new Map();
 		this.nextId = 1;
 		this.stderr = '';
 		this.closed = undefined;
-		this.child = spawn(launch.command, launch.args, { cwd: launch.cwd, env: launch.env, stdio: ['pipe', 'pipe', 'pipe'] });
+		this.child = start(launch);
 		this.child.on('error', error => this.close(new AcpError(error.message, 'spawn')));
-		this.child.on('close', code => this.close(new AcpError(this.exitMessage(code), 'exit')));
+		const ended = code => this.close(new AcpError(this.exitMessage(code), 'exit'));
+		this.child.on('close', ended);
+		// A child of the agent can hold its output open, so `close` may never come.
+		this.child.on('exit', code => setTimeout(ended, 500, code));
 		this.child.stdin.on('error', () => { /* `close` reports it */ });
 		this.child.stderr.setEncoding('utf8');
 		this.child.stderr.on('data', text => { this.stderr = (this.stderr + text).slice(-4000); });
-		let rest = '';
+		this.parts = [];
+		this.size = 0;
 		this.child.stdout.setEncoding('utf8');
-		this.child.stdout.on('data', text => {
-			const lines = (rest + text).split('\n');
-			rest = lines.pop();
-			for (const line of lines) {
-				this.receive(line);
+		this.child.stdout.on('data', text => this.read(text));
+	}
+
+	/** Joins a message only once it is complete: a long one comes in thousands of pieces. */
+	read(text) {
+		for (let from = 0; !this.closed && from < text.length;) {
+			const end = text.indexOf('\n', from);
+			const part = text.slice(from, end < 0 ? undefined : end);
+			this.size += part.length;
+			if (this.size > this.limits.maxMessage) {
+				this.parts = [];
+				this.close(new AcpError('The agent sent a message that is too long, so Wanda closed it.', 'invalid'));
+				return;
 			}
-		});
+			this.parts.push(part);
+			if (end < 0) {
+				return;
+			}
+			const line = this.parts.join('');
+			this.parts = [];
+			this.size = 0;
+			this.receive(line);
+			from = end + 1;
+		}
+	}
+
+	/** Runs a handler. What an agent sends must not end the extension host. */
+	guard(run) {
+		try {
+			return run();
+		} catch (error) {
+			this.handlers.onError?.(error);
+		}
 	}
 
 	exitMessage(code) {
@@ -54,13 +89,14 @@ class AcpClient {
 			return;
 		}
 		if (typeof message.method === 'string') {
+			const params = typeof message.params === 'object' && message.params !== null ? message.params : {};
 			if (message.id === undefined || message.id === null) {
-				this.handlers.onNotification(message.method, message.params ?? {});
+				this.guard(() => this.handlers.onNotification(message.method, params));
 				return;
 			}
-			this.handlers.onRequest(message.method, message.params ?? {}).then(
+			Promise.resolve().then(() => this.handlers.onRequest(message.method, params)).then(
 				result => this.write({ id: message.id, result }),
-				error => this.write({ id: message.id, error: { code: typeof error.code === 'number' ? error.code : -32603, message: String(error.message ?? error) } }));
+				error => this.write({ id: message.id, error: { code: typeof error?.code === 'number' ? error.code : -32603, message: String(error?.message ?? error) } }));
 			return;
 		}
 		const request = this.pending.get(message.id);
@@ -96,6 +132,7 @@ class AcpClient {
 		this.write({ method, params });
 	}
 
+	/** Ends the agent and everything it started. `stopped` settles when they are gone. */
 	close(error) {
 		if (this.closed) {
 			return;
@@ -105,12 +142,13 @@ class AcpClient {
 			request.reject(error);
 		}
 		this.pending.clear();
-		this.handlers.onExit(error);
+		this.stopped = stopTree(this.child, this.limits.grace);
+		this.guard(() => this.handlers.onExit(error));
 	}
 
-	dispose() {
-		this.close(new AcpError('The agent was closed.', 'disposed'));
-		this.child.kill();
+	dispose(error = new AcpError('The agent was closed.', 'disposed')) {
+		this.close(error);
+		return this.stopped;
 	}
 }
 

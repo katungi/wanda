@@ -96,7 +96,7 @@
 	const empty = h('div.empty');
 	const jump = h('button.jump', { title: 'Scroll to Bottom', onclick: () => { stick = true; toBottom(); } }, icon('down'));
 	const scroller = h('div.scroller', null, list);
-	const changesBar = h('div.changes'), queueBar = h('div.queue');
+	const changesBar = h('div.changes'), queueBar = h('div.queue'), signInCard = h('div.card.sign-in', { role: 'status' });
 	const chips = h('div.chips'), input = h('textarea.input', { rows: 1, spellcheck: false });
 	input.setAttribute('aria-label', 'Message');
 	const modeButton = h('button.pill.mode', { onclick: () => toggleMenu('mode', modeButton, modeMenu) });
@@ -106,7 +106,7 @@
 	const imageButton = h('button.ghost.square', { title: 'Attach Image', onclick: () => picker.click() }, icon('image'));
 	const sendButton = h('button.send', { onclick: () => state.running && !hasDraft() ? post('stop') : submit() });
 	const composer = h('div.composer', null, chips, input, h('div.tools', null, modeButton, modelButton, h('span.grow'), usage, imageButton, picker, sendButton));
-	const foot = h('div.foot', null, jump, changesBar, queueBar, composer);
+	const foot = h('div.foot', null, jump, signInCard, changesBar, queueBar, composer);
 	const app = document.getElementById('app');
 	app.append(scroller, foot, empty);
 
@@ -260,6 +260,32 @@
 		const last = items.findLast(item => item.k === 'user');
 		if (last && !state.running) { post('send', { message: { text: last.text, files: last.files ?? [], images: last.images ?? [] } }); }
 	}
+
+	/** The sign-in to Claude Code, which its own command does: signin.js. */
+	function drawSignIn({ phase, account, error }) {
+		signInCard.hidden = phase === 'idle';
+		const action = (label, type, rest) => h('button.secondary', { onclick: () => post(type, rest) }, label);
+		const show = (title, text, ...more) => signInCard.replaceChildren(h('div.error-title', null, title), h('div.error-text', null, text), ...more);
+		if (phase === 'starting' || phase === 'checking') {
+			show('Sign In to Claude Code', phase === 'starting' ? 'Opening your browser…' : 'Checking your sign-in…', h('div.actions', null, action('Cancel', 'signInCancel')));
+		} else if (phase === 'waiting') {
+			const code = h('input.code-input', { type: 'text', placeholder: 'Paste the code here', autocomplete: 'off', spellcheck: false, 'aria-label': 'Sign-in code' });
+			const submit = () => { if (code.value.trim()) { post('signInCode', { code: code.value }); code.value = ''; } };
+			code.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit(); } });
+			show('Finish in Your Browser', 'Claude Code keeps the sign-in. Wanda never sees your password.',
+				h('div.actions', null, action('Open Link Again', 'signInOpen'), action('Copy Link', 'signInCopy'), action('Cancel', 'signInCancel')),
+				h('div.sign-in-code', null, h(error ? 'div.bad' : 'div.dim', null, error ?? 'Only if the browser shows you a code:'), h('div.code-row', null, code, h('button.secondary', { onclick: submit }, 'Continue'))),
+				h('div.sign-in-other', null, h('span.dim', null, 'Not a Claude subscription?'), signInWay('Anthropic Console', 'console'), signInWay('Company SSO', 'sso')));
+		} else if (phase === 'done') {
+			const failed = items.at(-1)?.reason === 'auth';
+			show('Signed In to Claude Code', account ? `Your ${account} plan is ready to use.` : 'Your account is ready to use.', h('div.actions', null,
+				failed && h('button.primary', { onclick: () => { post('signInCancel'); retry(); } }, 'Send Message Again'), action(failed ? 'Close' : 'Done', 'signInCancel')));
+		} else if (phase === 'failed') {
+			show('Sign-In Did Not Finish', error ?? '', h('div.actions', null, h('button.primary', { onclick: () => post('signIn', { method: 'subscription' }) }, 'Try Again'), action('Use Terminal Instead', 'signInTerminal'), action('Close', 'signInCancel')),
+				h('div.sign-in-other', null, h('span.dim', null, 'Not a Claude subscription?'), signInWay('Anthropic Console', 'console'), signInWay('Company SSO', 'sso')));
+		}
+	}
+	const signInWay = (label, method) => h('button.link', { onclick: () => post('signIn', { method, instead: true }) }, label);
 
 	function diffView(diff) {
 		return h('div.diff', null, h('div.diff-lines', null, diff.lines.map(line => line.t === '@' ? h('div.gap') : h(`div.${{ '+': 'add', '-': 'del', ' ': 'same' }[line.t]}`, null, line.s || ' '))));
@@ -634,6 +660,7 @@
 				if (menu?.name === 'model' && before !== JSON.stringify([state.options, state.agents, state.agent, state.progress])) { redrawMenu(); }
 				break;
 			}
+			case 'signIn': drawSignIn(data.signIn); break;
 			case 'activeFile': activeFile = data.file; drawComposer(); break;
 			case 'files': showFiles(data.query, data.files); break;
 			case 'history': showHistory(); break;
@@ -644,6 +671,6 @@
 		}
 	});
 	drawComposer();
-	changesBar.hidden = queueBar.hidden = true;
+	changesBar.hidden = queueBar.hidden = signInCard.hidden = true;
 	post('ready');
 })();
