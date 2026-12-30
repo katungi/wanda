@@ -109,7 +109,7 @@ class Connections {
 
 	/** Ends one agent, so its chats start it again when they need it. */
 	async stop(agentId) {
-		await Promise.all([...this.clients].filter(([, id]) => id === agentId).map(([client]) => client.dispose()));
+		await Promise.all(this.clients.entries().filter(([, id]) => id === agentId).map(([client]) => client.dispose()));
 	}
 
 	async dispose() {
