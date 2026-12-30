@@ -8,7 +8,6 @@ export default defineConfig({
 	ignorePatterns: [...cloudflare.ignorePatterns, 'media/vendor.js'],
 	rules: {
 		// Not evaluated yet.
-		'typescript/use-unknown-in-catch-callback-variable': 'off',
 		'unicorn/numeric-separators-style': 'off',
 	},
 	overrides: [
@@ -17,6 +16,8 @@ export default defineConfig({
 			rules: {
 				// These files are CommonJS. The rule holds for the ones that become TypeScript.
 				'typescript/no-require-imports': 'off',
+				// JavaScript has no annotation to write.
+				'typescript/use-unknown-in-catch-callback-variable': 'off',
 			},
 		},
 		{
