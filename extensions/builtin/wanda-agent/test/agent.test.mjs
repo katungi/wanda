@@ -1,27 +1,28 @@
-'use strict';
 // Against real processes: a fake agent (test/agent.js) and a fake `claude` (test/claude.js) that misbehave on request.
-const { afterEach, expect, test } = require('bun:test');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { AcpClient } = require('../acp.js');
-const { Connections } = require('../connections.js');
-const { carried } = require('../preferences.js');
-const { stopsDone } = require('../processes.js');
-const { SignIn, signInLink } = require('../signin.js');
-const { Thread } = require('../thread.js');
-const { validPermission, validUpdate } = require('../validate.js');
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { afterAll, afterEach, expect, test } from 'vitest';
+import { AcpClient } from '../acp.js';
+import { Connections } from '../connections.js';
+import { carried } from '../preferences.js';
+import { stopsDone } from '../processes.js';
+import { SignIn, signInLink } from '../signin.js';
+import { Thread } from '../thread.js';
+import { validPermission, validUpdate } from '../validate.js';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wanda-agent-'));
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) { await cleanup(); } });
-process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(folder, { recursive: true, force: true }));
 
-const command = (script, ...flags) => ({ command: process.execPath, args: [path.join(__dirname, script), ...flags], env: { ...process.env }, cwd: folder });
-/** A process that ended keeps its number until Bun collects it, a moment later: `ps` tells the two apart. */
-const alive = pid => /^[^Z\s]/.test(require('node:child_process').spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim());
+const command = (script, ...flags) => ({ command: process.execPath, args: [path.join(import.meta.dirname, script), ...flags], env: { ...process.env }, cwd: folder });
+/** A process that ended keeps its number until its parent collects it, a moment later: `ps` tells the two apart. */
+const alive = pid => /^[^Z\s]/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim());
 const until = async (check, timeout = 4000) => {
-	for (const end = Date.now() + timeout; Date.now() < end; await Bun.sleep(10)) { if (await check()) { return; } }
+	for (const end = Date.now() + timeout; Date.now() < end; await sleep(10)) { if (await check()) { return; } }
 	throw new Error(`timed out: ${check}`);
 };
 
@@ -78,7 +79,7 @@ test('closing during the start ends the process too', async () => {
 test('closing again waits for the end that is under way', async () => {
 	const { acp } = client(['stubborn']);
 	const { pid } = await acp.request('pids');
-	acp.dispose();
+	void acp.dispose();
 	await stopsDone();
 	expect(alive(pid)).toBe(false);
 });
@@ -104,12 +105,12 @@ test('a handler that throws does not end the host', async () => {
 	expect(seen.errors.map(error => error.message)).toEqual(['notification']);
 });
 
+const valid = update => validUpdate({ sessionId: 's', update });
 test('updates and questions of the wrong shape are told apart', () => {
-	const update = update => validUpdate({ sessionId: 's', update });
-	expect(update({ sessionUpdate: 'tool_call', toolCallId: 't', title: null, locations: [{ path: '/a' }], content: [{ type: 'diff', path: '/a', oldText: null, newText: '' }] })).toBe(true);
-	expect(update({ sessionUpdate: 'something_new' })).toBe(true);
-	expect(update({ sessionUpdate: 'constructor' })).toBe(true);
-	expect([undefined, 'text', {}, { sessionUpdate: 'tool_call' }, { sessionUpdate: 'tool_call', toolCallId: 't', title: {} }, { sessionUpdate: 'tool_call', toolCallId: 't', locations: [{ path: 1 }] }, { sessionUpdate: 'plan', entries: 'x' }, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: {} } }].map(update)).toEqual(Array(8).fill(false));
+	expect(valid({ sessionUpdate: 'tool_call', toolCallId: 't', title: null, locations: [{ path: '/a' }], content: [{ type: 'diff', path: '/a', oldText: null, newText: '' }] })).toBe(true);
+	expect(valid({ sessionUpdate: 'something_new' })).toBe(true);
+	expect(valid({ sessionUpdate: 'constructor' })).toBe(true);
+	expect([undefined, 'text', {}, { sessionUpdate: 'tool_call' }, { sessionUpdate: 'tool_call', toolCallId: 't', title: {} }, { sessionUpdate: 'tool_call', toolCallId: 't', locations: [{ path: 1 }] }, { sessionUpdate: 'plan', entries: 'x' }, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: {} } }].map(valid)).toEqual(Array(8).fill(false));
 	expect(validPermission({ sessionId: 's', toolCall: { toolCallId: 't' }, options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] })).toBe(true);
 	expect(validPermission({ sessionId: 's', toolCall: { toolCallId: 't' }, options: [] })).toBe(false);
 	expect(validPermission({ sessionId: 's', options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] })).toBe(false);
@@ -169,7 +170,7 @@ test('an agent that listens keeps running', async () => {
 	await until(() => thread.prompting);
 	thread.stop();
 	await turn;
-	await Bun.sleep(250);
+	await sleep(250);
 	expect([thread.running, connections.clients.size]).toEqual([false, 1]);
 });
 
@@ -263,7 +264,7 @@ test('asks again when the command says the code is not whole', async () => {
 
 test('cancelling ends the command', async () => {
 	const { it, start } = signIn(['stubborn']);
-	start();
+	void start();
 	await until(() => it.link);
 	const { pid } = it.attempt.child;
 	await it.cancel();
@@ -279,14 +280,14 @@ test('a sign-in that takes too long, fails, or leaves the agent signed out is no
 
 test('only a link of the maker is offered', async () => {
 	const good = 'https://claude.com/cai/oauth/authorize?code=true&state=a';
-	expect(signInLink(`visit: \x1b[4m${good}\x1b[0m\n`)).toBe(good);
+	expect(signInLink(`visit: \u001b[4m${good}\u001b[0m\n`)).toBe(good);
 	expect(signInLink(`visit: ${good}`)).toBeUndefined();
-	for (const link of ['http://claude.com/a', 'https://claude.com.evil.test/a', 'https://notclaude.com/a', 'https://claude.ai@evil.test/a', 'https://user:pass@claude.ai/a', 'https://claude.ai:8443/a', 'https://claude.ai\\@evil.test/a', 'https://evil.test/?claude.ai', `https://claude.ai/${'a'.repeat(17_000)}`]) {
+	for (const link of ['http://claude.com/a', 'https://claude.com.evil.test/a', 'https://notclaude.com/a', 'https://claude.ai@evil.test/a', 'https://user:pass@claude.ai/a', 'https://claude.ai:8443/a', String.raw`https://claude.ai\@evil.test/a`, 'https://evil.test/?claude.ai', `https://claude.ai/${'a'.repeat(17_000)}`]) {
 		expect(signInLink(`visit: ${link}\n`)).toBeUndefined();
 	}
 	const { it, start } = signIn(['suspicious'], { timeout: 400 });
 	const running = start();
-	await Bun.sleep(200);
+	await sleep(200);
 	expect([it.state.phase, it.link, it.submit('right-code#state')]).toEqual(['starting', undefined, false]);
 	await running;
 });

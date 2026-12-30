@@ -50,14 +50,14 @@
 
 	// Markdown: an agent's HTML shows as text, and the result is sanitized as well
 
-	const escape = text => text.replace(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
-	const highlight = (code, language) => language && hljs.getLanguage(language) ? hljs.highlight(code, { language, ignoreIllegals: true }).value : escape(code);
+	const escapeHtml = text => text.replaceAll(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
+	const highlight = (code, language) => language && hljs.getLanguage(language) ? hljs.highlight(code, { language, ignoreIllegals: true }).value : escapeHtml(code);
 	const renderer = new marked.Renderer();
-	renderer.html = ({ text }) => escape(text);
-	renderer.image = ({ text, href }) => `<a href="${escape(href)}">${escape(text || href)}</a>`;
+	renderer.html = ({ text }) => escapeHtml(text);
+	renderer.image = ({ text, href }) => `<a href="${escapeHtml(href)}">${escapeHtml(text || href)}</a>`;
 	renderer.code = ({ text, lang }) => {
 		const [language, file] = (lang ?? '').split(/[:\s]/).filter(Boolean);
-		return `<div class="code"><div class="code-head"><span>${escape(file ?? language ?? '')}</span><button type="button" class="ghost copy" title="Copy"></button></div><pre><code>${highlight(text, language)}</code></pre></div>`;
+		return `<div class="code"><div class="code-head"><span>${escapeHtml(file ?? language ?? '')}</span><button type="button" class="ghost copy" title="Copy"></button></div><pre><code>${highlight(text, language)}</code></pre></div>`;
 	};
 	function markdown(element, text) {
 		element.innerHTML = DOMPurify.sanitize(marked.parse(text, { renderer, gfm: true, breaks: true, async: false }), { FORBID_TAGS: ['style', 'img', 'form', 'input', 'svg', 'math'], FORBID_ATTR: ['style', 'id'] });
@@ -89,6 +89,7 @@
 	const drafts = saved.drafts ?? {};
 	let files = [], images = [];
 	const expanded = new Set();
+	const toggle = key => { if (!expanded.delete(key)) { expanded.add(key); } };
 
 	// Layout
 
@@ -102,7 +103,7 @@
 	const modeButton = h('button.pill.mode', { onclick: () => toggleMenu('mode', modeButton, modeMenu) });
 	const modelButton = h('button.ghost.model', { onclick: () => toggleMenu('model', modelButton, modelMenu) });
 	const usage = h('span.usage');
-	const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { addImages([...picker.files]); picker.value = ''; } });
+	const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { void addImages([...picker.files]); picker.value = ''; } });
 	const imageButton = h('button.ghost.square', { title: 'Attach Image', onclick: () => picker.click() }, icon('image'));
 	const sendButton = h('button.send', { onclick: () => state.running && !hasDraft() ? post('stop') : submit() });
 	const composer = h('div.composer', null, chips, input, h('div.tools', null, modeButton, modelButton, h('span.grow'), usage, imageButton, picker, sendButton));
@@ -192,7 +193,7 @@
 	/** A quiet one-line row that opens to show `body()`. */
 	function disclosure(key, label, body, { busy } = {}) {
 		const open = expanded.has(key);
-		const head = h('button.line', { ariaExpanded: String(open), onclick: () => { expanded.has(key) ? expanded.delete(key) : expanded.add(key); wrap.replaceWith(disclosure(key, label, body, { busy })); } }, h(busy ? 'span.shimmer' : 'span', null, ...(Array.isArray(label) ? label.map(part => typeof part === 'string' ? part : part.cloneNode(true)) : [label])), icon('right'));
+		const head = h('button.line', { ariaExpanded: String(open), onclick: () => { toggle(key); wrap.replaceWith(disclosure(key, label, body, { busy })); } }, h(busy ? 'span.shimmer' : 'span', null, ...(Array.isArray(label) ? label.map(part => typeof part === 'string' ? part : part.cloneNode(true)) : [label])), icon('right'));
 		const wrap = h(open ? 'div.disclosure.open' : 'div.disclosure', null, head, open && body());
 		return wrap;
 	}
@@ -305,7 +306,7 @@
 				const name = `${key}/${i}`;
 				const open = item.ask || !expanded.has(name);
 				const card = h('div.card.edit', null,
-					h('div.card-head.clickable', { onclick: () => { expanded.has(name) ? expanded.delete(name) : expanded.add(name); drawTool(element, item, key); } }, icon('file'),
+					h('div.card-head.clickable', { onclick: () => { toggle(name); drawTool(element, item, key); } }, icon('file'),
 						h('button.name', { title: diff.path, onclick: event => { event.stopPropagation(); post('review', { path: diff.path }); } }, baseName(diff.path)),
 						h('span.counts', null, diff.add ? h('span.good', null, `+${diff.add}`) : undefined, diff.del ? h('span.bad', null, `−${diff.del}`) : undefined), h('span.grow'), outcome, icon(open ? 'down' : 'right')),
 					open && diffView(diff), i === item.diffs.length - 1 && item.ask && permission(item));
@@ -316,7 +317,7 @@
 		if (item.kind === 'execute' || item.command) {
 			const open = expanded.has(key) || busy || item.ask;
 			element.replaceChildren(h('div.card.command', null,
-				h('div.card-head.clickable', { onclick: () => { expanded.has(key) ? expanded.delete(key) : expanded.add(key); drawTool(element, item, key); } }, icon('terminal'),
+				h('div.card-head.clickable', { onclick: () => { toggle(key); drawTool(element, item, key); } }, icon('terminal'),
 					h(busy ? 'span.command-text.shimmer' : 'span.command-text', { title: item.command ?? item.title }, item.command ?? toolTitle(item)), outcome, icon(open ? 'down' : 'right')),
 				item.ask && item.about && h('div.about', null, item.about),
 				open && item.output && item.output !== item.about ? h('pre.output', null, item.output) : undefined, item.ask && permission(item)));
@@ -335,7 +336,7 @@
 		const open = expanded.has('changes');
 		changesBar.replaceChildren(
 			h('div.changes-head', null,
-				h('button.line', { ariaExpanded: String(open), onclick: () => { open ? expanded.delete('changes') : expanded.add('changes'); drawChanges(); } }, icon(open ? 'down' : 'right'), h('span', null, plural(total, 'File'))), h('span.grow'),
+				h('button.line', { ariaExpanded: String(open), onclick: () => { toggle('changes'); drawChanges(); } }, icon(open ? 'down' : 'right'), h('span', null, plural(total, 'File'))), h('span.grow'),
 				h('button.ghost', { disabled: state.running, onclick: () => post('undo') }, 'Undo', h('span.wide', null, ' All')), h('button.ghost', { onclick: () => post('keep') }, 'Keep', h('span.wide', null, ' All')), h('button.secondary.small', { onclick: () => post('review') }, 'Review')),
 			open ? h('div.changes-list', null, changes.map(change => h('div.change', { onclick: () => post('review', { path: change.path }), title: change.path }, icon('file'), h('span.name', null, change.name), h('span.dim.folder', null, change.folder), h('span.grow'),
 				h('span.counts', null, change.add ? h('span.good', null, `+${change.add}`) : undefined, change.del ? h('span.bad', null, `−${change.del}`) : undefined),
@@ -416,10 +417,10 @@
 	}
 	input.addEventListener('paste', event => {
 		const pasted = [...event.clipboardData.files];
-		if (pasted.length) { event.preventDefault(); addImages(pasted); }
+		if (pasted.length) { event.preventDefault(); void addImages(pasted); }
 	});
 	composer.addEventListener('dragover', event => event.preventDefault());
-	composer.addEventListener('drop', event => { if (event.dataTransfer.files.length) { event.preventDefault(); addImages([...event.dataTransfer.files]); } });
+	composer.addEventListener('drop', event => { if (event.dataTransfer.files.length) { event.preventDefault(); void addImages([...event.dataTransfer.files]); } });
 	composer.addEventListener('mousedown', event => { if (event.target === composer || event.target.classList.contains('tools')) { event.preventDefault(); input.focus(); } });
 	input.addEventListener('input', () => { remember(); grow(); drawComposer(); suggest(); });
 	input.addEventListener('keydown', event => {

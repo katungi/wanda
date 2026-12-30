@@ -9,7 +9,7 @@ if (flags.has('stubborn')) { process.on('SIGTERM', () => { }); }
 const endless = 'process.on("SIGTERM", () => { }); setInterval(() => { }, 1000); console.log("up")';
 const launch = detached => {
 	const child = spawn(process.execPath, ['-e', endless], { stdio: ['ignore', 'pipe', 'inherit'], detached });
-	return new Promise(resolve => child.stdout.once('data', () => resolve(child.pid)));
+	return new Promise(resolve => { child.stdout.once('data', () => resolve(child.pid)); });
 };
 const child = flags.has('child') ? launch(false) : undefined, stray = flags.has('stray') ? launch(true) : undefined;
 if (flags.has('flood')) { setInterval(() => process.stdout.write('x'.repeat(1 << 18)), 1); }
@@ -44,4 +44,4 @@ async function receive({ id, method, params, result, error }) {
 		case 'exit': return process.exit(0);
 	}
 }
-require('node:readline').createInterface({ input: process.stdin }).on('line', line => receive(JSON.parse(line)));
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => { void receive(JSON.parse(line)); });

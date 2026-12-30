@@ -1848,4 +1848,16 @@ Decision (Artur, 2026-12-24): RSCode has the command of the extension codezombie
 - A model is remembered for the user, a permission mode only for its folder, and one that works without asking is never remembered (`preferences.js`).
 - Sign In to Claude Code runs the official `claude auth login` over pipes (`signin.js`). Claude Code opens the browser and keeps the credential; Wanda reads only the link, opens it only on Anthropic's hosts, and passes a pasted code to the command's input. Zed runs an agent's login in a terminal tab (`crates/agent_servers/src/acp.rs` `terminal_auth_task`); t3code runs the same command behind its own interface (`apps/server/src/provider/ClaudeAuth.ts`), which Wanda follows, with the terminal as the fallback.
 - Trap: Claude Code asks again after a code that is not whole and exits only after one that is wrong, so waiting for its exit alone hangs.
-- Trap: on macOS, Bun 1.3 starts children that end at once without output when the parent has more than 10,240 files open. `bun test extensions/builtin` from the root does that in a checkout with `upstream/`, because it scans it. Run `bun test ./extensions/builtin/wanda-agent/test/agent.test.js`; the CI job that runs all of them has no `upstream/`.
+- Trap: on macOS, Bun 1.3 starts children that end at once without output when the parent has more than 10,240 files open. `bun test` from the root does that in a checkout with `upstream/`, because it scans it.
+
+## Wanda's agent: Effect, its build and its checks
+
+`extensions/builtin/wanda-agent` is Wanda's own code and will move to [Effect](https://effect.website) in TypeScript, file by file. The tools are set up; no module uses Effect yet.
+
+- `package.json` `main` is `dist/extension.js`, a CommonJS bundle that `port/tools/build/build-exthost` makes with `bun run build`. New TypeScript goes in `src/`, which a package does not ship.
+- Effect is a devDependency and the bundle inlines it. A built-in's `dependencies` must be packages that upstream installs, and `effect` is not one. With one Effect module the bundle grows from 80 KB to about 0.96 MB (0.44 MB minified) and loads in about 31 ms instead of 6 ms in Node. Its license goes into `cgmanifest.json` with the first module that uses it.
+- `bun run lint` is one pass of oxlint for three things: `@cloudflare/oxlint-config`, the TypeScript compiler's errors and Effect's own rules (`@effect/tsgo`). A warning fails it. A rule that is off has its reason in `oxlint.config.mts`. The rest of the repository is RSCode's and is not linted by it, so merges from RSCode stay easy.
+- Trap: `lint` passes `--tsrs-lint`, because `@effect/tsgo` otherwise finds upstream's older `oxlint-tsgolint` through the `node_modules` link at the root and stops.
+- Trap: `vitest.config.mts` leaves the CommonJS files to Node. Through vitest, a file that a test imports and another file requires is loaded twice, each with its own state.
+- `bunfig.toml` keeps the root's `bun test` out of the folder, because `@effect/vitest` needs vitest.
+

@@ -11,7 +11,7 @@ function start({ command, args, env, cwd }) {
 	return spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: !windows, windowsHide: true });
 }
 
-const run = (command, args) => new Promise(resolve => execFile(command, args, { maxBuffer: 8 << 20, timeout: 2000 }, (error, stdout) => resolve(error ? '' : stdout)));
+const run = (command, args) => new Promise(resolve => { execFile(command, args, { maxBuffer: 8 << 20, timeout: 2000 }, (error, stdout) => resolve(error ? '' : stdout)); });
 
 /** @returns {Promise<{pid: number, parent: number, group: number, started: string}[]>} */
 async function processes() {
@@ -64,7 +64,7 @@ async function stopProcess(pid, grace, alone) {
 			if (Date.now() >= deadline) {
 				return false;
 			}
-			await new Promise(resolve => setTimeout(resolve, 20));
+			await new Promise(resolve => { setTimeout(resolve, 20); });
 		}
 		return true;
 	};

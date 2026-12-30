@@ -57,6 +57,10 @@ for (const manifest of [...new Glob('extensions/builtin/*/package.json').scanSyn
 		symlinkSync(stored, link, 'junction');
 	}
 }
+// Wanda's agent has packages upstream does not install (effect), so they are its devDependencies and its bundle inlines them.
+const agent = 'extensions/builtin/wanda-agent';
+await $`bun install --frozen-lockfile --ignore-scripts`.cwd(agent).quiet();
+await $`bun run build`.cwd(agent).quiet();
 // Bun's ESM imports of `fs` do not see uncFsGuard.ts's wrappers (port/patches/src-uncFsGuard.patch), so the bundle's
 // `fs` and `fs/promises` imports resolve to a module that loads the guard and re-exports the wrapped functions.
 const guard = resolve(build, 'src/vs/base/node/uncFsGuard.ts');

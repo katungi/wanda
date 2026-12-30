@@ -62,6 +62,16 @@ jobs:
           no-cache: true
       - run: bun port/tools/ledger/ledger-check.ts
       - run: bun test port/tools extensions/builtin port/node-pty
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Wanda's agent
+        working-directory: extensions/builtin/wanda-agent
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run lint
+          bun run test
+          bun run build
       - run: bun port/tools/ci/docs-check.ts
       - if: needs.changes.outputs.deps == 'true'
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable

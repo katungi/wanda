@@ -81,7 +81,7 @@ class Connections {
 		});
 		this.clients.set(client, agent.id);
 		const running = this.running.get(agent.id);
-		const timeout = setTimeout(() => client.dispose(), 60_000);
+		const timeout = setTimeout(() => { void client.dispose(); }, 60_000);
 		let info;
 		try {
 			info = await client.request('initialize', { protocolVersion, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'wanda', title: 'Wanda', version: this.version } });
@@ -89,7 +89,7 @@ class Connections {
 				throw new AcpError(`${agent.name} speaks another version of the Agent Client Protocol than Wanda. Update ${agent.name} or Wanda.`, 'version');
 			}
 		} catch (error) {
-			client.dispose(error);
+			void client.dispose(error);
 			throw error;
 		} finally {
 			clearTimeout(timeout);
@@ -109,7 +109,7 @@ class Connections {
 
 	/** Ends one agent, so its chats start it again when they need it. */
 	async stop(agentId) {
-		await Promise.all([...this.clients].filter(([, id]) => id === agentId).map(([client]) => client.dispose()));
+		await Promise.all(this.clients.entries().filter(([, id]) => id === agentId).map(([client]) => client.dispose()));
 	}
 
 	async dispose() {
