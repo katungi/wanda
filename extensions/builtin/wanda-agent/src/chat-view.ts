@@ -202,9 +202,7 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 		this.threads.delete(id);
 		if (thread) {
 			if (thread === this.current) {
-				this.dirty.clear();
-				this.current = this.create(this.services.settings.preferredAgent);
-				this.sendThread();
+				yield* this.show(this.create(this.services.settings.preferredAgent));
 			}
 			yield* thread.close;
 		}

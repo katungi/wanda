@@ -82,6 +82,30 @@ it('a chat that cannot be saved says so once', async () => {
 	expect(seen.log.filter(line => line.startsWith('Saving a chat failed')).length).toBeGreaterThan(1);
 });
 
+it('a new chat starts its agent after the open one was deleted', async () => {
+	activate(context);
+	const page = openPanel();
+	page.say({ type: 'send', message: { text: 'hi', files: [], images: [] } });
+	await until(() => { expect(last(page, 'state')).toMatchObject({ running: false, history: [{ title: 'hi' }] }); });
+	const thread = last(page, 'state')?.['thread'];
+	page.say({ type: 'deleteThread', id: thread });
+	// Only an agent that runs tells its mode.
+	await until(() => { expect(last(page, 'state')).toMatchObject({ title: '', history: [], mode: { id: 'mode' } }); });
+	expect(last(page, 'state')?.['thread']).not.toBe(thread);
+});
+
+it('an old chat that cannot be removed does not keep a new one from being saved', async () => {
+	const old = Array.from({ length: 100 }, (_, i) => ({ id: `old${i}`, title: `old ${i}`, updated: i }));
+	void context.workspaceState.update('threads', old);
+	fs.mkdirSync(chatFile('old0'), { recursive: true });
+	activate(context);
+	const page = openPanel();
+	page.say({ type: 'send', message: { text: 'hi', files: [], images: [] } });
+	await until(() => { expect(last(page, 'state')).toMatchObject({ running: false, history: expect.arrayContaining([expect.objectContaining({ title: 'hi' })]) }); });
+	expect([last(page, 'state')?.['history'].length, seen.errors, seen.log]).toEqual([100, [], [expect.stringContaining('Removing an old chat failed')]]);
+	expect(context.workspaceState.get<ReadonlyArray<unknown>>('threads')).toHaveLength(100);
+});
+
 it('a selection waits for a page that listens', async () => {
 	activate(context);
 	const closed = openPanel();

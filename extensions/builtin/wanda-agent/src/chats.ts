@@ -38,8 +38,9 @@ export const makeChats = Effect.fnUntraced(function* (folder: string, state: Mem
 		});
 		const all = [{ id: thread.id, title: thread.title, agentId: thread.agentId, updated: thread.updated }, ...without(thread.id)].toSorted((a, b) => b.updated - a.updated);
 		entries = all.slice(0, maxChats);
-		yield* Effect.forEach(all.slice(maxChats), old => removeFile(old.id), { discard: true });
 		yield* saveList;
+		// The chat is saved, also if an old one cannot go.
+		yield* Effect.forEach(all.slice(maxChats), old => removeFile(old.id).pipe(Effect.catch(error => Effect.logWarning('Removing an old chat failed:', Cause.fail(error)))), { discard: true });
 	});
 
 	/** Saves a chat as it is when its turn comes, if it is still `wanted` then. Does not wait for it, and it goes on when the caller, or the window, ends. */

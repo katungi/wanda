@@ -127,6 +127,11 @@ export class Thread implements Session {
 		return this.turn !== undefined;
 	}
 
+	/** Whether what the agent does belongs to the chat: it works on a turn. */
+	private get listening() {
+		return this.session !== undefined && this.running;
+	}
+
 	// Sessions
 
 	/** Starts or reopens the agent's session once. A caller that is interrupted does not end it for the others. */
@@ -260,17 +265,14 @@ export class Thread implements Session {
 
 	/** A choice of the user, which later chats take over. */
 	readonly configure = Effect.fn('Thread.configure')({ self: this }, function* (id: string, value: string) {
-		const option = this.options.find(each => each.id === id);
-		if (!option || option.value === value || !option.values.some(candidate => candidate.value === value)) {
-			return;
-		}
+		// Until the agent runs, the page shows what it offered last time, so only then can the choice be looked up.
 		yield* this.ensure;
 		const chosen = yield* this.choose(id, value);
 		if (chosen && this.agentId) {
 			// Undefined forgets the one before: the next chat starts as the agent does by itself.
 			yield* this.host.savePreference(this.agentId, id, unrestricted(chosen.choice) ? undefined : value, followsUser(chosen.option));
 		}
-	});
+	}, Effect.tapError(() => Effect.sync(() => { this.host.changed(this, 'state'); }))); // The page already shows the choice.
 
 	// Turns
 
@@ -474,7 +476,7 @@ export class Thread implements Session {
 			default:
 		}
 		// `session/load` sends the old messages again before the session is open; they are already here.
-		if (!this.session || !this.running) {
+		if (!this.listening) {
 			return;
 		}
 		switch (update.sessionUpdate) {
@@ -589,6 +591,9 @@ export class Thread implements Session {
 	readonly undo = Effect.fn('Thread.undo')({ self: this }, (files: ReadonlyArray<string>) => this.changes.undo(files).pipe(Effect.ensuring(this.host.save(this))));
 
 	readonly onPermission = Effect.fnUntraced({ self: this }, function* ({ toolCall, options }: Permission) {
+		if (!this.listening) {
+			return cancelled; // No turn would end the question.
+		}
 		yield* this.onTool({ sessionUpdate: 'tool_call_update', ...toolCall });
 		const id = toolCall.toolCallId, found = this.step(id);
 		if (!found || this.turn?.stopped) {

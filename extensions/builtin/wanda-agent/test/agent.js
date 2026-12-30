@@ -33,6 +33,7 @@ async function receive({ id, method, params, result, error }) {
 	if (ignored.delete(method)) { return; }
 	switch (method) {
 		case undefined:
+			if (id === 'late') { return arrival('late answer').resolve(result); }
 			if (id === 'question') {
 				update(receive.asking, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify(result.outcome) } });
 				return send({ id: turns.get(receive.asking), result: { stopReason: 'end_turn' } });
@@ -47,7 +48,7 @@ async function receive({ id, method, params, result, error }) {
 			sessions.set(sessionId, { model: 'small', mode: 'default' });
 			return reply({ sessionId, configOptions: configOptions(sessionId), ...older && { modes: { currentModeId: 'default', availableModes: modes } } });
 		}
-		case 'session/set_config_option': sessions.get(params.sessionId)[params.configId] = params.value; return reply({ configOptions: configOptions(params.sessionId) });
+		case 'session/set_config_option': if (flags.has('strict')) { return send({ id, error: { code: -32603, message: 'Not on your plan' } }); } sessions.get(params.sessionId)[params.configId] = params.value; return reply({ configOptions: configOptions(params.sessionId) });
 		case 'session/set_mode': case 'session/close': return reply({});
 		case 'arrived': return reply(await arrival(params.method).promise);
 		case 'session/cancel': if (flags.has('rude')) { return send({ id: turns.get(params.sessionId), error: { code: -32603, message: 'Interrupted' } }); }
@@ -63,6 +64,10 @@ async function receive({ id, method, params, result, error }) {
 				fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('two', 'three'));
 				update(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'e', status: 'completed', content: [{ type: 'diff', path: file, oldText: 'two', newText: 'three' }] });
 				return reply({ stopReason: 'end_turn' });
+			}
+			if (params.prompt[0].text === 'ask late') {
+				reply({ stopReason: 'end_turn' });
+				return setTimeout(() => send({ id: 'late', method: 'session/request_permission', params: { sessionId: params.sessionId, toolCall: { toolCallId: 'late', title: 'Run' }, options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }] } }), 50);
 			}
 			if (params.prompt[0].text === 'ask') {
 				turns.set(params.sessionId, id);

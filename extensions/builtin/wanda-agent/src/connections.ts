@@ -40,6 +40,16 @@ type Stage = Data.TaggedEnum<{
 }>;
 const { Launching, Started, $match } = Data.taggedEnum<Stage>();
 
+/** A session, by what the agent sends about it. */
+type Listener = Data.TaggedEnum<{
+	/** An update can arrive before the reply that names its session. */
+	Early: { readonly updates: ReadonlyArray<SessionUpdate> };
+	Open: { readonly session: Session };
+	/** Its chat is gone, or could not reopen it. */
+	Left: object;
+}>;
+const { Early, Open, Left, $is: isListener } = Data.taggedEnum<Listener>();
+
 const restarted = () => new AgentClosed({ message: 'The agent was restarted, so this ended early.', reason: 'restarted' });
 const disposed = () => new AgentClosed({ message: 'The agent was closed.', reason: 'disposed' });
 
@@ -82,7 +92,7 @@ export class Connections extends Context.Service<Connections, {
 			stages.set(agent.id, launching);
 			const launch = yield* Effect.raceFirst(agents.launch(agent, cwd, onProgress), Deferred.await(stopped)).pipe(Effect.onError(() => Effect.sync(() => { leave(agent.id, launching); })));
 			yield* onProgress(`Starting ${agent.name}`);
-			const sessions = new Map<string, Session>(), early = new Map<string, ReadonlyArray<SessionUpdate>>();
+			const listeners = new Map<string, Listener>();
 			let ended: AgentClosed | undefined, stage: Stage = launching;
 
 			const onNotification = Effect.fnUntraced(function* (method: string, params: Fields) {
@@ -98,26 +108,25 @@ export class Connections extends Context.Service<Connections, {
 				if (!update) {
 					return;
 				}
-				const session = sessions.get(sessionId);
-				if (session) {
-					yield* session.onUpdate(update);
-				} else {
-					// An update can arrive before the reply that names its session.
-					early.set(sessionId, [...early.get(sessionId) ?? [], update].slice(-maxEarly));
+				const listener = listeners.get(sessionId) ?? Early({ updates: [] });
+				if (isListener('Open')(listener)) {
+					yield* listener.session.onUpdate(update);
+				} else if (isListener('Early')(listener)) {
+					listeners.set(sessionId, Early({ updates: [...listener.updates, update].slice(-maxEarly) }));
 				}
 			});
 
 			const onRequest = Effect.fnUntraced(function* (method: string, params: Fields) {
 				const { sessionId } = params;
-				const session = typeof sessionId === 'string' ? sessions.get(sessionId) : undefined;
-				if (method !== 'session/request_permission' || !session) {
+				const listener = typeof sessionId === 'string' ? listeners.get(sessionId) : undefined;
+				if (method !== 'session/request_permission' || listener?._tag !== 'Open') {
 					return yield* new AgentRefused({ message: `Wanda does not support ${method}`, code: methodNotFound });
 				}
 				const permission = decodePermission(params);
 				if (Option.isNone(permission)) {
 					return yield* new AgentRefused({ message: 'Invalid permission request', code: invalidParams });
 				}
-				return { outcome: yield* session.onPermission(permission.value) };
+				return { outcome: yield* listener.session.onPermission(permission.value) };
 			});
 
 			const client: AcpClient = yield* makeAcpClient(launch, {
@@ -125,8 +134,10 @@ export class Connections extends Context.Service<Connections, {
 				onExit: Effect.fnUntraced(function* (error) {
 					ended = error;
 					leave(agent.id, stage);
-					for (const session of sessions.values()) {
-						session.onDisconnect();
+					for (const listener of listeners.values()) {
+						if (isListener('Open')(listener)) {
+							listener.session.onDisconnect();
+						}
 					}
 					yield* Effect.logInfo(`${agent.name}: ${error.message}`);
 				}),
@@ -158,13 +169,12 @@ export class Connections extends Context.Service<Connections, {
 					if (ended) {
 						return yield* ended;
 					}
-					sessions.set(id, session);
-					const updates = early.get(id) ?? [];
-					early.delete(id);
-					yield* Effect.forEach(updates, update => session.onUpdate(update), { discard: true });
+					const before = listeners.get(id);
+					listeners.set(id, Open({ session }));
+					yield* before?._tag === 'Early' ? Effect.forEach(before.updates, update => session.onUpdate(update), { discard: true }) : Effect.void;
 					return undefined;
 				}),
-				detach: id => { sessions.delete(id); },
+				detach: id => { listeners.set(id, Left()); },
 			};
 			return connection;
 		});

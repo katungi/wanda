@@ -201,6 +201,13 @@ it.live('a question waits for its answer, and Stop takes it back', () => Effect.
 	expect(thread.items.at(-1)).toMatchObject({ k: 'text', text: '{"outcome":"cancelled"}' });
 }));
 
+it.live('a question after the turn is over is not asked', () => Effect.gen(function* () {
+	const { thread, connections } = yield* chat([]);
+	yield* thread.run(message('ask late'));
+	expect(yield* arrived(connections, 'late answer')).toEqual({ outcome: { outcome: 'cancelled' } });
+	expect([thread.permissions.size, thread.items.map(({ k }) => k)]).toEqual([0, ['user']]);
+}));
+
 // Stop
 
 it.live('an agent that ignores Stop is closed, and the next message starts it again', () => Effect.gen(function* () {
@@ -315,6 +322,23 @@ it.live('a chat keeps its session when reopening it fails for now, and starts an
 	expect([lost.sessionId, lost.items.slice(-2).map(({ k }) => k), textOf(lost.items.at(-2))]).toEqual(['s0', ['note', 'text'], expect.stringContaining('could not reopen this chat')]);
 }));
 
+it.live('a session keeps what arrives before its chat, and nothing after its chat left', () => Effect.gen(function* () {
+	const { connections } = yield* connect([]);
+	const connection = yield* connections.get({ id: 'fake', name: 'Fake', plan: '', bin: 'fake' }, folder, () => Effect.void);
+	const heard: Array<string> = [];
+	const session = { onUpdate: ({ sessionUpdate }: { readonly sessionUpdate: string }) => Effect.sync(() => { heard.push(sessionUpdate); }), onPermission: () => Effect.die('no question'), onDisconnect: () => { /* nothing to do */ } };
+	const speak = connection.client.request('session/prompt', { sessionId: 'x', prompt: [{ text: 'hi' }] });
+	yield* speak;
+	yield* connection.attach('x', session);
+	expect(heard).toEqual(['agent_message_chunk']);
+	connection.detach('x');
+	yield* speak;
+	yield* connection.attach('x', session);
+	expect(heard).toHaveLength(1);
+	yield* speak;
+	expect(heard).toHaveLength(2);
+}));
+
 // Edits
 
 it.live('undo gives back the text from before the edit, not from before a step that failed', () => Effect.gen(function* () {
@@ -374,6 +398,21 @@ it.live('a mode stays in its folder, a model does not, and working without askin
 	const last = yield* another;
 	yield* last.ensure;
 	expect(last.mode?.value).toBe('default');
+}));
+
+it.live('a choice made before the agent runs is taken over', () => Effect.gen(function* () {
+	const thread = yield* (yield* connect([])).open({ sessionId: 'old', items: [{ k: 'user', text: 'before', files: [], images: [] }] });
+	yield* thread.configure('model', 'large');
+	expect(thread.options.map(option => option.value)).toEqual(['large', 'default']);
+}));
+
+it.live('a choice that the agent refuses is taken back on the page', () => Effect.gen(function* () {
+	const told: Array<string> = [];
+	const { thread } = yield* chat(['strict'], { changed: (_, what) => { told.push(what); } });
+	yield* thread.ensure;
+	told.length = 0;
+	expect((yield* Effect.flip(thread.configure('model', 'large'))).message).toBe('Not on your plan');
+	expect([told, thread.options[0]?.value]).toEqual([['state'], 'small']);
 }));
 
 it('modes that earlier versions kept for all folders do not carry over', () => {
