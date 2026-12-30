@@ -8,11 +8,17 @@ export default defineConfig({
 	ignorePatterns: [...cloudflare.ignorePatterns, 'media/vendor.js'],
 	rules: {
 		// Not evaluated yet.
-		'typescript/no-require-imports': 'off',
 		'typescript/use-unknown-in-catch-callback-variable': 'off',
 		'unicorn/numeric-separators-style': 'off',
 	},
 	overrides: [
+		{
+			files: ['**/*.js'],
+			rules: {
+				// These files are CommonJS. The rule holds for the ones that become TypeScript.
+				'typescript/no-require-imports': 'off',
+			},
+		},
 		{
 			files: ['media/*.js'],
 			globals: { acquireVsCodeApi: 'readonly' },
