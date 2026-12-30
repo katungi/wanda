@@ -88,13 +88,21 @@ test("the port's own messages have one English text each and a translation with 
 	const english = new Map<string, string | undefined>();
 	for (const file of new Bun.Glob('app/src/**/*.rs').scanSync(native)) {
 		if (/(^|\/)tests?(\.rs|\/)|_tests\.rs$/.test(file)) continue;
-		for (const [, id, message] of readFileSync(join(native, file), 'utf8').matchAll(/"(rscode\/[^"#\s]+#[^"\s]+)"\)?(?:,\s*"((?:[^"\\]|\\[^])*)")?/g)) {
+		for (const [, id, message] of readFileSync(join(native, file), 'utf8').matchAll(/"(rscode\/[^"#\s]+#[^"\s{]+)"\)?(?:,\s*"((?:[^"\\]|\\[^])*)")?/g)) {
 			// The rows of a settings table have the key alone: port-settings.json holds their text.
 			const text = message && !id.startsWith('rscode/configuration#') ? unescape(message) : undefined;
 			if (text !== undefined && english.get(id) !== undefined) expect([id, text]).toEqual([id, english.get(id)!]);
 			english.set(id, text ?? english.get(id));
 		}
 		for (const [id] of readFileSync(join(native, file), 'utf8').matchAll(/rscode\/configuration#[\w.]+/g)) english.set(id, undefined);
+		if (!file.startsWith('app/src/onboarding/')) continue;
+		// `text` of onboarding/view.rs puts the module before the key.
+		for (const [, key, message] of readFileSync(join(native, file), 'utf8').matchAll(/\btext\("(\w+)",\s*"((?:[^"\\]|\\[^])*)"\)/g)) {
+			const id = 'rscode/workbench/onboarding#' + key;
+			const text = unescape(message);
+			if (english.get(id) !== undefined) expect([id, text]).toEqual([id, english.get(id)!]);
+			english.set(id, text);
+		}
 	}
 	expect(english.size).toBeGreaterThan(100);
 	const packs = { ...packGaps, ...Object.fromEntries(ownLanguagePacks().map(pack => [pack.locale, pack.contents])) };

@@ -506,7 +506,7 @@ impl Onboarding {
             if report.failed.len() > 3 {
                 names += "…";
             }
-            notes.push(note(localize_args("rscode/workbench/onboarding#notInstalled", "{0} extensions could not be installed: {1}", &[&report.failed.len().to_string(), &names]).into(), rgba(palette.muted, 0.75)));
+            notes.push(note(localize_args("rscode/workbench/onboarding#extensionsFailed", "{0} extensions could not be installed: {1}", &[&report.failed.len().to_string(), &names]).into(), rgba(palette.muted, 0.75)));
         }
         if report.left_out > 0 {
             notes.push(note(localize_args("rscode/workbench/onboarding#leftOut", "{0} settings and extensions Wanda has no use for stay behind.", &[&report.left_out.to_string()]).into(), rgba(palette.muted, 0.6)));

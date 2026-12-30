@@ -2,9 +2,10 @@
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use gpui::Aurora;
-use gpui::Rgba;
+use gpui::{Rgba, SharedString};
 
 use super::timeline::smoothstep;
+use super::view::text;
 
 type Color = [f32; 3];
 
@@ -28,13 +29,13 @@ pub enum IconVariant {
 impl IconVariant {
     pub const ALL: [IconVariant; 5] = [IconVariant::Jade, IconVariant::Midnight, IconVariant::Porcelain, IconVariant::Tangerine, IconVariant::Lavender];
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> SharedString {
         match self {
-            IconVariant::Jade => "Jade",
-            IconVariant::Midnight => "Midnight",
-            IconVariant::Porcelain => "Porcelain",
-            IconVariant::Tangerine => "Tangerine",
-            IconVariant::Lavender => "Lavender",
+            IconVariant::Jade => text("jade", "Jade"),
+            IconVariant::Midnight => text("midnight", "Midnight"),
+            IconVariant::Porcelain => text("porcelain", "Porcelain"),
+            IconVariant::Tangerine => text("tangerine", "Tangerine"),
+            IconVariant::Lavender => text("lavender", "Lavender"),
         }
     }
 

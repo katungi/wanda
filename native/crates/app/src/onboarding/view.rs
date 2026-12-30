@@ -252,7 +252,7 @@ impl Onboarding {
                     .flex_col()
                     .items_center()
                     .child(drawing.size(px(side + 12.)))
-                    .child(div().mt(px(10.)).text_size(px(13.)).text_color(label).font_weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL }).child(text(icon.setting(), icon.name())));
+                    .child(div().mt(px(10.)).text_size(px(13.)).text_color(label).font_weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL }).child(icon.name()));
                 risen(control, self.element_motion(2 + index, now))
             })
             .collect();
