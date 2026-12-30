@@ -589,9 +589,9 @@ const unfence = text => /^```[^\n]*\n([\s\S]*?)\n?```\s*$/.exec(text)?.[1] ?? te
 /** `/bin/zsh -lc 'npm test'`, as Codex runs everything, is `npm test` to the reader. */
 function unwrap(command) {
 	const [, quote, inner] = /^(?:\/\S*\/)?(?:ba|z)?sh -l?c (['"])([\s\S]*)\1$/.exec(command) ?? [];
-	return quote === '"' ? inner.replace(/\\(["\\$`])/g, '$1') : quote ? inner.replaceAll(`'\\''`, `'`) : command;
+	return quote === '"' ? inner.replaceAll(/\\(["\\$`])/g, '$1') : quote ? inner.replaceAll(`'\\''`, `'`) : command;
 }
 // eslint-disable-next-line no-control-regex
-const clip = text => { const plain = text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''); return plain.length > maxOutput ? `…${plain.slice(-maxOutput)}` : plain; };
+const clip = text => { const plain = text.replaceAll(/\x1b\[[0-9;?]*[A-Za-z]/g, ''); return plain.length > maxOutput ? `…${plain.slice(-maxOutput)}` : plain; };
 
 module.exports = { Thread };

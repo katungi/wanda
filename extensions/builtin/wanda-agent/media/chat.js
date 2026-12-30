@@ -50,7 +50,7 @@
 
 	// Markdown: an agent's HTML shows as text, and the result is sanitized as well
 
-	const escape = text => text.replace(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
+	const escape = text => text.replaceAll(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
 	const highlight = (code, language) => language && hljs.getLanguage(language) ? hljs.highlight(code, { language, ignoreIllegals: true }).value : escape(code);
 	const renderer = new marked.Renderer();
 	renderer.html = ({ text }) => escape(text);

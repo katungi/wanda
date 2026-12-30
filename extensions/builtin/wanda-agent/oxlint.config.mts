@@ -19,6 +19,5 @@ export default defineConfig({
 		'unicorn/consistent-function-scoping': 'off',
 		'unicorn/no-hex-escape': 'off',
 		'unicorn/numeric-separators-style': 'off',
-		'unicorn/prefer-string-replace-all': 'off',
 	},
 });

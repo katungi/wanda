@@ -4,7 +4,7 @@ const maxEdits = 1500;
 
 /** Line diff of two texts (Myers), as `{ t: ' ' | '-' | '+', s: line }`. `null` stands for a missing file. */
 function diffLines(before, after) {
-	const split = text => text === null || text === undefined || text === '' ? [] : text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+	const split = text => text === null || text === undefined || text === '' ? [] : text.replaceAll('\r\n', '\n').replace(/\n$/, '').split('\n');
 	const a = split(before), b = split(after);
 	let start = 0, endA = a.length, endB = b.length;
 	while (start < endA && start < endB && a[start] === b[start]) { start++; }
