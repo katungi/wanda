@@ -6,7 +6,7 @@ import { Cause, Effect, Latch, Option, Schema } from 'effect';
 import type { Context, Scope } from 'effect';
 import { Position, Range, Uri, env, window, workspace } from 'vscode';
 import type { ExtensionContext, WebviewView, WebviewViewProvider } from 'vscode';
-import { Agents, listAgents } from './agents.ts';
+import type { AgentSetup, AgentSetupHost } from './agent-setup.ts';
 import { ChatPage } from './chat-page.ts';
 import { makeChats } from './chats.ts';
 import type { Chats } from './chats.ts';
@@ -15,13 +15,11 @@ import { editor, execute, showError } from './editor.ts';
 import type { Run } from './editor.ts';
 import { file } from './files.ts';
 import { decodeChatMessage } from './messages.ts';
-import type { AgentChoice, ChatMessage, Selection, ToChatPage } from './messages.ts';
+import type { ChatMessage, Selection, ToChatPage } from './messages.ts';
 import { fieldsOf } from './protocol.ts';
 import { makeFileSearch } from './search.ts';
 import type { FileSearch } from './search.ts';
-import type { AgentSettings } from './settings.ts';
-import { canSignIn, makeSignIn } from './signin.ts';
-import type { SignIn, SignInState } from './signin.ts';
+import type { SignInState } from './signin.ts';
 import { Thread } from './thread.ts';
 import type { Changed, ThreadHost } from './thread.ts';
 
@@ -31,30 +29,20 @@ const flushDelay = 33;
 const decodeOriginal = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ thread: Schema.String, file: Schema.String })));
 const firstFolder = () => workspace.workspaceFolders?.[0]?.uri.fsPath;
 
-const runInTerminal = (command: string | undefined) => Effect.sync(() => {
-	if (command) {
-		const terminal = window.createTerminal({ name: 'Set Up Agent', cwd: os.homedir() });
-		terminal.show();
-		terminal.sendText(command);
-	}
-});
-
 interface Services {
-	readonly agents: Context.Service.Shape<typeof Agents>;
 	readonly connections: Context.Service.Shape<typeof Connections>;
 	readonly scope: Scope.Scope;
 	readonly chats: Chats;
 	readonly search: FileSearch;
-	readonly settings: AgentSettings;
+	readonly setup: AgentSetup;
 	readonly page: ChatPage;
-	readonly signIn: SignIn;
 	/** Open while the panel has changes to hear about. */
 	readonly stale: Latch.Latch;
 	readonly run: Run;
 }
 
 /** The chat panel and its threads. */
-export class ChatView implements WebviewViewProvider, ThreadHost {
+export class ChatView implements WebviewViewProvider, ThreadHost, AgentSetupHost {
 	cwd = firstFolder();
 	current: Thread;
 
@@ -67,18 +55,17 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 	private constructor(context: ExtensionContext, services: Services) {
 		this.context = context;
 		this.services = services;
-		this.current = this.create(services.settings.preferredAgent);
+		this.current = this.create(services.setup.settings.preferredAgent);
 	}
 
 	/** Registers the panel. What it starts lives as long as the scope. */
-	static readonly make = Effect.fnUntraced(function* (context: ExtensionContext, settings: AgentSettings, run: Run) {
+	static readonly make = Effect.fnUntraced(function* (context: ExtensionContext, setup: AgentSetup, run: Run) {
 		// Chats belong to their folder, like the agents' own sessions.
 		const folder = path.join(context.globalStorageUri.fsPath, 'chats', crypto.createHash('sha256').update(firstFolder() ?? '').digest('hex').slice(0, 16));
-		const page = new ChatPage();
 		const view = new ChatView(context, {
-			settings, page, run, agents: yield* Agents, connections: yield* Connections, scope: yield* Effect.scope, chats: yield* makeChats(folder, context.workspaceState), search: yield* makeFileSearch, stale: yield* Latch.make(),
-			signIn: yield* makeSignIn({ changed: signIn => { page.post({ type: 'signIn', signIn }); } }),
+			setup, run, page: new ChatPage(), connections: yield* Connections, scope: yield* Effect.scope, chats: yield* makeChats(folder, context.workspaceState), search: yield* makeFileSearch, stale: yield* Latch.make(),
 		});
+		setup.serve(view);
 		context.subscriptions.push(
 			window.registerWebviewViewProvider('wanda.chat', view, { webviewOptions: { retainContextWhenHidden: true } }),
 			workspace.registerTextDocumentContentProvider('wanda-original', { provideTextDocumentContent: uri => view.original(uri) }),
@@ -97,23 +84,20 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 	trusted() {
 		return workspace.isTrusted;
 	}
-	private agents() {
-		return listAgents(workspace.getConfiguration('wanda').get('customAgents'));
-	}
 	agent(id: string | undefined) {
-		return this.agents().find(agent => agent.id === id);
+		return this.services.setup.agent(id);
 	}
 	preferences(agentId: string) {
-		return this.services.settings.preferences(agentId);
+		return this.services.setup.settings.preferences(agentId);
 	}
 	savePreference(agentId: string, id: string, value: string | undefined, everywhere: boolean) {
-		return this.services.settings.savePreference(agentId, id, value, everywhere).pipe(Effect.catch(error => Effect.logWarning('Saving a choice failed:', Cause.fail(error))));
+		return this.services.setup.settings.savePreference(agentId, id, value, everywhere).pipe(Effect.catch(error => Effect.logWarning('Saving a choice failed:', Cause.fail(error))));
 	}
 
 	changed(thread: Thread, what: Changed, index?: number) {
 		if (what === 'options' && thread.agentId) {
 			// Without the mode: a new chat waits for its own.
-			this.services.run(this.services.settings.saveOptions(thread.agentId, thread.options.filter(option => option !== thread.mode)));
+			this.services.run(this.services.setup.settings.saveOptions(thread.agentId, thread.options.filter(option => option !== thread.mode)));
 		}
 		if (thread === this.current && this.services.page.isOpen) {
 			this.dirty.add(index ?? what);
@@ -179,7 +163,7 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 			this.services.page.focus();
 			return Effect.void;
 		}
-		return this.show(this.create(this.services.settings.preferredAgent));
+		return this.show(this.create(this.services.setup.settings.preferredAgent));
 	});
 
 	private readonly openThread = Effect.fnUntraced({ self: this }, function* (id: string) {
@@ -202,7 +186,7 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 		this.threads.delete(id);
 		if (thread) {
 			if (thread === this.current) {
-				yield* this.show(this.create(this.services.settings.preferredAgent));
+				yield* this.show(this.create(this.services.setup.settings.preferredAgent));
 			}
 			yield* thread.close;
 		}
@@ -218,35 +202,25 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 		}
 	}
 
-	readonly setAgent = Effect.fn('ChatView.setAgent')({ self: this }, function* (id: string) {
-		yield* this.services.settings.prefer(id);
+	// What the setup of the agents asks of the chats
+
+	agentsChanged() {
+		this.sendState();
+	}
+	signInChanged(signIn: SignInState) {
+		this.post({ type: 'signIn', signIn });
+	}
+	readonly chosen = Effect.fnUntraced({ self: this }, function* (id: string) {
 		if (this.current.agentId !== id) {
 			yield* this.show(this.create(id));
 		}
 	});
-
-	/** The agents to offer in chats, and the one that new chats start with. No selection offers all of them. */
-	readonly choose = Effect.fn('ChatView.choose')({ self: this }, function* ({ selected, default: id }: AgentChoice) {
-		const unwanted = selected?.length ? this.agents().filter(agent => !selected.includes(agent.id)).map(agent => agent.id) : [];
-		yield* this.services.settings.hide(unwanted);
-		yield* this.services.settings.finishSetup;
-		if (id && this.agent(id)) {
-			yield* this.setAgent(id);
+	/** A process that started signed out would go on saying so. */
+	readonly signedIn = Effect.fnUntraced({ self: this }, function* (id: string) {
+		if (![...this.threads.values()].some(thread => thread.agentId === id && thread.running)) {
+			yield* this.services.connections.stop(id);
+			this.warm();
 		}
-		this.sendState();
-	});
-
-	/** An agent the current chat has stays listed. */
-	private offered() {
-		const { hidden } = this.services.settings;
-		return this.agents().filter(({ id }) => id === this.current.agentId || !hidden.includes(id));
-	}
-
-	readonly refreshAgents = Effect.gen({ self: this }, function* () {
-		const detected = yield* this.services.agents.detect(this.agents());
-		yield* this.services.settings.saveDetected(detected);
-		this.sendState();
-		return detected;
 	});
 
 	// The panel
@@ -277,18 +251,18 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 	/** What the pickers show. Until the agent runs, that is what it offered last time. */
 	private shownOptions() {
 		const { agentId, mode, options } = this.current;
-		return options.length ? { mode, options: options.filter(option => option !== mode) } : { options: agentId ? this.services.settings.options(agentId) : [] };
+		return options.length ? { mode, options: options.filter(option => option !== mode) } : { options: agentId ? this.services.setup.settings.options(agentId) : [] };
 	}
 
 	private sendState() {
-		const { current } = this, waiting = current.transcript.questions, { detected } = this.services.settings;
-		const agent = this.agent(current.agentId);
+		const { current } = this, waiting = current.transcript.questions, { setup } = this.services;
+		const agent = setup.agent(current.agentId);
 		this.services.page.badge(waiting);
 		this.post({
 			type: 'state', thread: current.id, title: current.title, running: current.running, waiting: waiting > 0, progress: current.progress, usage: current.usage,
 			queue: current.queue.map(({ text, images }) => text || `${images.length} image`), ...this.shownOptions(),
 			agent: agent && { id: agent.id, name: agent.name, login: !!agent.login },
-			agents: this.offered().map(({ id, name }) => ({ id, name, installed: detected.find(info => info.id === id)?.installed ?? true })),
+			agents: setup.offered(current.agentId),
 			history: this.services.chats.entries, open: !!this.cwd, trusted: this.trusted(),
 		});
 	}
@@ -312,21 +286,21 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 	});
 
 	private readonly receive = Effect.fnUntraced({ self: this }, function* (message: ChatMessage) {
-		const { current } = this, { signIn } = this.services;
+		const { current } = this, { setup } = this.services;
 		switch (message.type) {
 			case 'ready':
 				this.sendThread();
-				this.post({ type: 'signIn', signIn: signIn.state });
+				this.post({ type: 'signIn', signIn: setup.signInState });
 				this.services.page.listens();
 				this.warm();
-				return yield* this.refreshAgents;
+				return yield* setup.refresh;
 			case 'send': return yield* current.agentId ? current.send(message.message) : Effect.void;
 			case 'stop': return yield* current.stop;
 			case 'unqueue': return current.unqueue(message.index);
 			case 'sendQueued': return yield* current.sendQueued(message.index);
 			// Without messages there is no place in the chat to say why.
 			case 'configure': return yield* current.configure(message.id, message.value).pipe(Effect.catch(error => current.empty ? Effect.fail(error) : Effect.sync(() => { current.fail(error); })));
-			case 'agent': return yield* this.setAgent(message.id);
+			case 'agent': return yield* setup.prefer(message.id);
 			case 'answer': return yield* current.transcript.answer(message.id, message.option ?? undefined);
 			case 'newChat': return yield* this.newChat;
 			case 'openThread': return yield* this.openThread(message.id);
@@ -337,64 +311,18 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 			case 'open': return yield* this.open(message.href);
 			case 'copy': return yield* editor(() => env.clipboard.writeText(message.text));
 			case 'search': return this.post({ type: 'files', query: message.query, files: yield* this.services.search(message.query) });
-			case 'login': return yield* current.agentId ? this.setUp(current.agentId, true) : Effect.void;
-			case 'signIn': {
-				const id = signIn.state.agent?.id ?? current.agentId;
-				yield* message.instead ? signIn.cancel : Effect.void;
-				return yield* id ? this.signInTo(id, message.method ?? undefined) : Effect.void;
-			}
-			case 'signInCode': return yield* signIn.submit(message.code) ? Effect.void : showError('That is not a sign-in code. Copy the whole code from the browser.');
-			case 'signInOpen': {
-				const { link } = signIn;
-				return yield* link ? editor(() => env.openExternal(Uri.parse(link))) : Effect.void;
-			}
-			case 'signInCopy': {
-				const { link } = signIn;
-				return yield* link ? editor(() => env.clipboard.writeText(link)) : Effect.void;
-			}
-			case 'signInCancel': return yield* signIn.cancel;
-			case 'signInTerminal': {
-				const agent = this.agent(signIn.state.agent?.id);
-				yield* signIn.cancel;
-				return yield* runInTerminal(agent?.login);
-			}
+			case 'login':
+			case 'signIn':
+			case 'signInCode':
+			case 'signInOpen':
+			case 'signInCopy':
+			case 'signInCancel':
+			case 'signInTerminal': return yield* setup.receive(message, current.agentId);
 			case 'setup': return yield* execute('wanda.onboarding');
 			case 'openFolder': return yield* execute('workbench.action.files.openFolder');
 			case 'trust': return yield* execute('workbench.trust.manage');
 		}
 	});
-
-	/** Makes an agent ready: the sign-in in the chat where there is one, otherwise its own command in a terminal. */
-	readonly setUp = Effect.fn('ChatView.setUp')({ self: this }, function* (id: string, login: boolean) {
-		const agent = this.agent(id);
-		if (login && agent?.signIn) {
-			yield* execute('wanda.chat.focus');
-			yield* this.signInTo(id);
-		} else {
-			yield* runInTerminal(login ? agent?.login : agent?.install);
-		}
-	});
-
-	/** Gives how it ended. */
-	readonly signInTo = Effect.fn('ChatView.signInTo')({ self: this }, function* (id: string, way?: string) {
-		const agent = this.agent(id);
-		if (!canSignIn(agent)) {
-			const failed: SignInState = { phase: 'failed', error: `${agent?.name ?? 'This agent'} cannot sign in from here.` };
-			return failed;
-		}
-		const state = yield* this.services.signIn.start(agent, way);
-		if (state.phase === 'done') {
-			yield* this.refreshAgents;
-			// A process that started signed out would go on saying so.
-			if (![...this.threads.values()].some(thread => thread.agentId === id && thread.running)) {
-				yield* this.services.connections.stop(id);
-				this.warm();
-			}
-		}
-		return state;
-	});
-
-	readonly cancelSignIn = Effect.suspend(() => this.services.signIn.cancel);
 
 	private changedFiles(only: string | null | undefined) {
 		return only ? [only] : this.current.changes.paths;

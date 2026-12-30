@@ -1,6 +1,7 @@
 import { Effect, Option } from 'effect';
 import { ConfigurationTarget, Uri, ViewColumn, window, workspace } from 'vscode';
 import type { ExtensionContext, WebviewPanel } from 'vscode';
+import type { AgentSetup } from './agent-setup.ts';
 import type { ChatView } from './chat-view.ts';
 import { editor, execute } from './editor.ts';
 import type { Run } from './editor.ts';
@@ -9,18 +10,18 @@ import { decodeOnboardingMessage } from './messages.ts';
 import type { OnboardingMessage, ToOnboardingPage } from './messages.ts';
 import { page } from './page.ts';
 import { fieldsOf } from './protocol.ts';
-import type { AgentSettings } from './settings.ts';
 import { makeShared } from './shared.ts';
 
 const looks = new Map<unknown, string>([['Wanda Dark', 'dark'], ['Wanda Light', 'light']]);
 
 /** The first-run setup: choose an agent, choose a look, bring settings over. */
-export const makeOnboarding = Effect.fnUntraced(function* ({ extensionUri }: ExtensionContext, settings: AgentSettings, chat: ChatView, run: Run) {
+export const makeOnboarding = Effect.fnUntraced(function* ({ extensionUri }: ExtensionContext, setup: AgentSetup, chat: ChatView, run: Run) {
+	const { settings } = setup;
 	const shared = makeShared<void, EditorError>(yield* Effect.scope);
 	let panel: WebviewPanel | undefined;
 
 	const post = (message: ToOnboardingPage) => { void panel?.webview.postMessage(message); };
-	const refresh = shared.run('agents', chat.refreshAgents.pipe(Effect.flatMap(agents => Effect.sync(() => { post({ type: 'agents', agents }); }))));
+	const refresh = shared.run('agents', setup.refresh.pipe(Effect.flatMap(agents => Effect.sync(() => { post({ type: 'agents', agents }); }))));
 
 	const receive = Effect.fnUntraced(function* (message: OnboardingMessage) {
 		switch (message.type) {
@@ -30,9 +31,9 @@ export const makeOnboarding = Effect.fnUntraced(function* ({ extensionUri }: Ext
 					look: workspace.getConfiguration('window').get('autoDetectColorScheme') ? 'system' : looks.get(workspace.getConfiguration('workbench').get('colorTheme')),
 				});
 				return yield* refresh;
-			case 'agent': return yield* chat.setAgent(message.id);
+			case 'agent': return yield* setup.prefer(message.id);
 			case 'refresh': return yield* refresh;
-			case 'run': return yield* chat.setUp(message.id, message.login ?? false);
+			case 'run': return yield* setup.setUp(message.id, message.login ?? false);
 			case 'look': {
 				const { look } = message;
 				yield* editor(() => workspace.getConfiguration('window').update('autoDetectColorScheme', look === 'system' || undefined, ConfigurationTarget.Global));

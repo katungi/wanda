@@ -44,6 +44,8 @@ const ChatMessage = Schema.Union([
 	plain('trust'),
 ]);
 export type ChatMessage = typeof ChatMessage.Type;
+/** What the sign-in card says. */
+export type SignInMessage = Extract<ChatMessage, { type: 'login' | `signIn${string}` }>;
 export const decodeChatMessage = Schema.decodeUnknownOption(ChatMessage);
 
 const OnboardingMessage = Schema.Union([
