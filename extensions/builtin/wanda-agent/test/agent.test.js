@@ -281,7 +281,7 @@ test('only a link of the maker is offered', async () => {
 	const good = 'https://claude.com/cai/oauth/authorize?code=true&state=a';
 	expect(signInLink(`visit: \x1b[4m${good}\x1b[0m\n`)).toBe(good);
 	expect(signInLink(`visit: ${good}`)).toBeUndefined();
-	for (const link of ['http://claude.com/a', 'https://claude.com.evil.test/a', 'https://notclaude.com/a', 'https://claude.ai@evil.test/a', 'https://user:pass@claude.ai/a', 'https://claude.ai:8443/a', 'https://claude.ai\\@evil.test/a', 'https://evil.test/?claude.ai', `https://claude.ai/${'a'.repeat(17_000)}`]) {
+	for (const link of ['http://claude.com/a', 'https://claude.com.evil.test/a', 'https://notclaude.com/a', 'https://claude.ai@evil.test/a', 'https://user:pass@claude.ai/a', 'https://claude.ai:8443/a', String.raw`https://claude.ai\@evil.test/a`, 'https://evil.test/?claude.ai', `https://claude.ai/${'a'.repeat(17_000)}`]) {
 		expect(signInLink(`visit: ${link}\n`)).toBeUndefined();
 	}
 	const { it, start } = signIn(['suspicious'], { timeout: 400 });
