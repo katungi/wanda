@@ -5,7 +5,7 @@ import type { ChangedFile } from './changes.ts';
 import type { Entry } from './chats.ts';
 import { Message } from './items.ts';
 import type { Item } from './items.ts';
-import type { Option } from './preferences.ts';
+import type { Picker } from './pickers.ts';
 import { maybe } from './protocol.ts';
 import type { SignInState } from './signin.ts';
 import type { Thread } from './thread.ts';
@@ -88,7 +88,7 @@ export type ToChatPage =
 	| { readonly type: 'thread'; readonly id: string; readonly items: ReadonlyArray<Item>; readonly changes: ReadonlyArray<ChangedFile>; readonly commands: Thread['commands'] }
 	| {
 		readonly type: 'state'; readonly thread: string; readonly title: string; readonly running: boolean; readonly waiting: boolean; readonly progress: string; readonly usage: Thread['usage'];
-		readonly queue: ReadonlyArray<string>; readonly mode?: Option | undefined; readonly options: ReadonlyArray<Option>;
+		readonly queue: ReadonlyArray<string>; readonly mode?: Picker | undefined; readonly options: ReadonlyArray<Picker>;
 		readonly agent: { readonly id: string; readonly name: string; readonly login: boolean } | undefined;
 		readonly agents: ReadonlyArray<{ readonly id: string; readonly name: string; readonly installed: boolean }>;
 		readonly history: ReadonlyArray<Entry>; readonly open: boolean; readonly trusted: boolean;

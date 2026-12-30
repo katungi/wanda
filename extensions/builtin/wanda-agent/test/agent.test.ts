@@ -189,13 +189,13 @@ it.live('what an agent edits can be undone, and a saved chat keeps it', () => Ef
 it.live('a question waits for its answer, and Stop takes it back', () => Effect.gen(function* () {
 	const { thread } = yield* chat([]);
 	const turn = yield* Effect.forkChild(thread.run(message('ask')));
-	yield* until(() => thread.permissions.size > 0);
+	yield* until(() => thread.transcript.questions > 0);
 	expect(thread.items.at(-1)).toMatchObject({ k: 'tool', ask: [{ id: 'yes' }, { id: 'no' }] });
-	yield* thread.answer('q', 'no');
+	yield* thread.transcript.answer('q', 'no');
 	yield* Fiber.join(turn);
 	expect(thread.items.slice(1)).toMatchObject([{ k: 'tool', rejected: true }, { k: 'text', text: '{"outcome":"selected","optionId":"no"}' }]);
 	const again = yield* Effect.forkChild(thread.run(message('ask')));
-	yield* until(() => thread.permissions.size > 0);
+	yield* until(() => thread.transcript.questions > 0);
 	yield* thread.stop;
 	yield* Fiber.join(again);
 	expect(thread.items.at(-1)).toMatchObject({ k: 'text', text: '{"outcome":"cancelled"}' });
@@ -205,7 +205,7 @@ it.live('a question after the turn is over is not asked', () => Effect.gen(funct
 	const { thread, connections } = yield* chat([]);
 	yield* thread.run(message('ask late'));
 	expect(yield* arrived(connections, 'late answer')).toEqual({ outcome: { outcome: 'cancelled' } });
-	expect([thread.permissions.size, thread.items.map(({ k }) => k)]).toEqual([0, ['user']]);
+	expect([thread.transcript.questions, thread.items.map(({ k }) => k)]).toEqual([0, ['user']]);
 }));
 
 // Stop

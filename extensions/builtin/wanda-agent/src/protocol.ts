@@ -50,7 +50,6 @@ const updates = {
 };
 const SessionUpdate = Schema.Union(Object.values(updates));
 export type SessionUpdate = typeof SessionUpdate.Type;
-export type ToolUpdate = Extract<SessionUpdate, { sessionUpdate: 'tool_call' | 'tool_call_update' }>;
 export type ChunkUpdate = Extract<SessionUpdate, { sessionUpdate: 'agent_message_chunk' | 'agent_thought_chunk' }>;
 
 const Notification = Schema.Struct({ sessionId: Schema.String, update: Schema.Struct({ sessionUpdate: Schema.String }) });
@@ -68,6 +67,8 @@ const Permission = Schema.Struct({
 	sessionId: Schema.String, toolCall: Schema.Struct(tool), options: Schema.NonEmptyArray(Schema.Struct({ optionId: Schema.String, name: Schema.String, kind: Schema.String })),
 });
 export type Permission = typeof Permission.Type;
+/** What an agent says of a step it takes. */
+export type ToolCall = Permission['toolCall'];
 export const decodePermission = Schema.decodeUnknownOption(Permission);
 /** What the user said to a `session/request_permission`. */
 export type PermissionOutcome = { readonly outcome: 'cancelled' } | { readonly outcome: 'selected'; readonly optionId: string };

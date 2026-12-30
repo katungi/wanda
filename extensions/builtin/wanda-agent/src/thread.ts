@@ -1,35 +1,29 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { Cause, Deferred, Effect, Fiber, Option, Schema } from 'effect';
+import { Cause, Deferred, Effect, Fiber } from 'effect';
 import type { Context, Scope } from 'effect';
 import type { Agent } from './agents.ts';
 import { Changes } from './changes.ts';
 import type { Connection, Connections, Session } from './connections.ts';
-import { summarize } from './diff.ts';
+import { absolute, stepOf } from './dialects.ts';
 import { AgentClosed, AgentMissing, ChatError, messageOf } from './errors.ts';
 import type { ChatFailure } from './errors.ts';
-import { cancelled, savedItems, settle, unfinished } from './items.ts';
-import type { Item, Message, SavedThread, ToolItem } from './items.ts';
+import { cancelled, unfinished } from './items.ts';
+import type { Message, SavedThread } from './items.ts';
+import { modeOf, pickersOf, sessionModes, withValue } from './pickers.ts';
+import type { Picker } from './pickers.ts';
 import { carried, followsUser, unrestricted } from './preferences.ts';
-import type { Option as Picker, Preferences } from './preferences.ts';
-import { decodeConfigOption, decodeModes, fieldsOf, isContent, isDiff, isFields, textOf } from './protocol.ts';
-import type { ChunkUpdate, Permission, PermissionOutcome, SessionUpdate, ToolUpdate } from './protocol.ts';
+import type { Preferences } from './preferences.ts';
+import { fieldsOf } from './protocol.ts';
+import type { Permission, SessionUpdate, ToolCall } from './protocol.ts';
 import { makeShared } from './shared.ts';
 import type { Shared } from './shared.ts';
-import { plain } from './text.ts';
+import { Transcript } from './transcript.ts';
 
-const maxOutput = 40_000;
 /** How long an agent may take to end its turn once asked. */
 const defaultStopTimeout = 15_000;
 /** How long it may take to open a session, or to take over a choice. */
 const defaultStartTimeout = 60_000;
 /** The code of the protocol for an agent that is signed out. */
 const authRequired = -32000;
-
-/** Names the picker made from the protocol's older session modes. Saved choices have it too. */
-const sessionModes = '$mode';
-
-const decodeReported = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ message: Schema.String }) })));
 
 const stopNotes = new Map<unknown, string>([['max_tokens', 'The agent reached its output limit.'], ['max_turn_requests', 'The agent reached its step limit.'], ['refusal', 'The agent declined to continue.']]);
 
@@ -73,17 +67,16 @@ interface Turn {
 }
 const turnOf = (message: Message): Turn => ({ message, stop: Deferred.makeUnsafe() });
 
-/** One chat: turns what an agent sends into the items the panel draws, and remembers what its edits replaced. */
+/** One chat: its session with the agent, and the turns of its messages. */
 export class Thread implements Session {
 	readonly id: string;
 	readonly agentId: string | undefined;
 	sessionId: string | undefined;
 	title: string;
 	updated: number;
-	readonly items: Array<Item>;
+	readonly transcript: Transcript;
 	readonly changes: Changes;
 	readonly queue: Array<Message> = [];
-	readonly permissions = new Map<string, Deferred.Deferred<PermissionOutcome>>();
 	options: ReadonlyArray<Picker> = [];
 	commands: ReadonlyArray<{ readonly name: string; readonly description: string }> = [];
 	usage: { readonly used: number | null | undefined; readonly size: number } | undefined;
@@ -110,15 +103,23 @@ export class Thread implements Session {
 		this.sessionId = saved.sessionId ?? undefined;
 		this.title = saved.title ?? '';
 		this.updated = saved.updated ?? Date.now();
-		this.items = savedItems(saved);
+		this.transcript = new Transcript(saved, what => {
+			if (what === 'questions') {
+				host.changed(this, 'state');
+			} else {
+				host.changed(this, 'item', what);
+			}
+		});
 		this.changes = new Changes(saved.changes ?? [], scope, () => { host.changed(this, 'changes'); });
-		this.items.forEach(settle);
 	}
 
 	toJSON(): SavedThread {
 		return { id: this.id, agentId: this.agentId, sessionId: this.sessionId, title: this.title, updated: this.updated, items: this.items, changes: this.changes.toJSON() };
 	}
 
+	get items() {
+		return this.transcript.items;
+	}
 	get empty() {
 		return !this.items.length;
 	}
@@ -153,7 +154,7 @@ export class Thread implements Session {
 		const connection = yield* this.connections.get(agent, cwd, text => Effect.sync(() => { this.setProgress(text); }));
 		const reopened = this.sessionId ? yield* this.reopen(connection, this.sessionId, cwd) : undefined;
 		if (this.sessionId && !reopened && !this.empty) {
-			this.push({ k: 'note', text: `${agent.name} could not reopen this chat, so it continues without the earlier messages.` });
+			this.transcript.push({ k: 'note', text: `${agent.name} could not reopen this chat, so it continues without the earlier messages.` });
 		}
 		const config = reopened ?? (yield* this.begin(connection, cwd));
 		const id = reopened ? this.sessionId : config['sessionId'];
@@ -164,7 +165,7 @@ export class Thread implements Session {
 		const session: Opened = { connection, id };
 		this.session = session;
 		this.sessionId = id;
-		this.setConfig(config);
+		this.setOptions(pickersOf(config, this.options));
 		for (const [option, value] of carried(this.host.preferences(agent.id), this.options)) {
 			// The agent can have dropped this choice.
 			yield* this.choose(option, value).pipe(Effect.catch(error => Effect.logWarning(`${agent.name}: the saved choice of ${option} was not taken over:`, Cause.fail(error))));
@@ -223,25 +224,13 @@ export class Thread implements Session {
 		}
 	}
 
-	private setConfig({ configOptions, modes }: { readonly configOptions?: unknown; readonly modes?: unknown }) {
-		const older = Option.match(decodeModes(modes), {
-			onNone: () => this.options.find(option => option.id === sessionModes),
-			onSome: ({ currentModeId, availableModes }): Picker => ({
-				id: sessionModes, name: 'Mode', category: 'mode', value: currentModeId, values: availableModes.map(({ id, name, description }) => ({ value: id, name: name ?? undefined, description: description ?? undefined })),
-			}),
-		});
-		const options = Array.isArray(configOptions) ? configOptions.flatMap((given: unknown) => Option.toArray(decodeConfigOption(given))).map((option): Picker => ({
-			id: option.id, name: option.name ?? undefined, category: option.category ?? undefined, value: typeof option.currentValue === 'string' ? option.currentValue : undefined,
-			values: (option.options ?? []).flatMap(each => ('options' in each ? each.options.map(inner => ({ ...inner, group: each.name ?? undefined })) : [{ ...each, group: undefined }]))
-				.map(({ value, name, description, group }) => ({ value, name: name ?? undefined, description: description ?? undefined, group })),
-		})) : this.options.filter(option => option.id !== sessionModes);
-		// An agent can offer its modes both ways, for older clients.
-		this.options = older && !options.some(option => option.category === 'mode') ? [...options, older] : options;
+	private setOptions(options: ReadonlyArray<Picker>) {
+		this.options = options;
 		this.host.changed(this, 'options');
 	}
 
-	get mode(): Picker | undefined {
-		return this.options.find(option => option.category === 'mode');
+	get mode() {
+		return modeOf(this.options);
 	}
 
 	/** Gives the choice to the agent. Undefined if there was nothing to change. */
@@ -258,8 +247,7 @@ export class Thread implements Session {
 		const result = yield* id === sessionModes
 			? this.request(connection, 'session/set_mode', { sessionId, modeId: value })
 			: this.request(connection, 'session/set_config_option', { sessionId, configId: id, value });
-		option.value = value;
-		this.setConfig(result);
+		this.setOptions(pickersOf(result, withValue(this.options, id, value)));
 		return { option, choice };
 	});
 
@@ -301,19 +289,14 @@ export class Thread implements Session {
 		const { message } = turn;
 		this.updated = Date.now();
 		this.title ||= (message.text.trim().split('\n')[0] || 'Image').slice(0, 80);
-		this.push({ k: 'user', text: message.text, files: message.files.map(({ uri, name, range }) => ({ uri, name, range })), images: message.images });
+		this.transcript.push({ k: 'user', text: message.text, files: message.files.map(({ uri, name, range }) => ({ uri, name, range })), images: message.images });
 		this.host.changed(this, 'state');
 		yield* this.host.save(this);
 		const held = yield* this.ask(turn).pipe(
 			Effect.catchDefect(defect => Effect.logError('A turn failed:', Cause.die(defect)).pipe(Effect.andThen(new ChatError({ message: messageOf(defect) })))),
 			Effect.match({ onSuccess: () => false, onFailure: error => this.failed(turn, error) }));
 		yield* this.changes.settled;
-		yield* this.cancelQuestions;
-		this.items.forEach((item, i) => {
-			if (settle(item)) {
-				this.host.changed(this, 'item', i);
-			}
-		});
+		yield* this.transcript.settle;
 		this.updated = Date.now();
 		const waiting = held || turn.stopped === 'end' ? undefined : this.queue.shift(), next = waiting && turnOf(waiting);
 		this.turn = next; // Right away, so that stopping now stops that one.
@@ -338,7 +321,7 @@ export class Thread implements Session {
 		const { stopReason } = fieldsOf(yield* client.request('session/prompt', { sessionId: id, prompt: promptOf(turn.message, connection) }).pipe(Effect.ensuring(Fiber.interrupt(closing))));
 		const note = stopNotes.get(stopReason);
 		if (note) {
-			this.push({ k: 'note', text: note });
+			this.transcript.push({ k: 'note', text: note });
 		}
 	});
 
@@ -350,7 +333,7 @@ export class Thread implements Session {
 		}
 		if (stopped || reason === 'restarted') {
 			// The user asked for the end, so a message to send next still goes out.
-			this.push({ k: 'note', text: error.message });
+			this.transcript.push({ k: 'note', text: error.message });
 			return !stopped;
 		}
 		this.fail(error);
@@ -363,7 +346,7 @@ export class Thread implements Session {
 			return;
 		}
 		turn.stopped = why;
-		yield* this.cancelQuestions;
+		yield* this.transcript.cancelQuestions;
 		yield* Deferred.succeed(turn.stop, undefined);
 		if (turn.asked) {
 			yield* turn.asked.connection.client.notify('session/cancel', { sessionId: turn.asked.id });
@@ -394,27 +377,11 @@ export class Thread implements Session {
 	}
 
 	fail(error: ChatFailure) {
-		const text = this.reported() ?? error.message;
+		const text = this.transcript.takeProviderError() ?? error.message;
 		// Only the agent's own words: Wanda's can name a sign-in and be about something else.
 		const said = error._tag === 'AgentRefused' || (error._tag === 'AgentClosed' && error.reason === 'exit');
 		const auth = (error._tag === 'AgentRefused' && error.code === authRequired) || said && /\b(log ?in|sign ?in|unauthori[sz]ed|authenticat|api key)/i.test(text);
-		this.push({ k: 'error', text, reason: error._tag === 'AgentMissing' ? 'missing' : auth ? 'auth' : 'other' });
-	}
-
-	/** Codex streams the provider's error as JSON text, then fails with a message that says less. Takes it out of the reply. */
-	private reported() {
-		const index = this.items.length - 1, item = this.items[index];
-		if (item?.k !== 'text') {
-			return undefined;
-		}
-		const json = /^\{"type":"error".*\}$/m.exec(item.text)?.[0];
-		const decoded = decodeReported(json);
-		if (!json || Option.isNone(decoded)) {
-			return undefined;
-		}
-		item.text = item.text.replace(json, '').trim();
-		this.host.changed(this, 'item', index);
-		return decoded.value.error.message;
+		this.transcript.push({ k: 'error', text, reason: error._tag === 'AgentMissing' ? 'missing' : auth ? 'auth' : 'other' });
 	}
 
 	onDisconnect() {
@@ -425,163 +392,62 @@ export class Thread implements Session {
 
 	// What the agent sends
 
-	private push(item: Item) {
-		const last = this.items.at(-1);
-		if (last?.k === 'thought' && !last.end) {
-			last.end = Date.now();
-			this.host.changed(this, 'item', this.items.length - 1);
-		}
-		this.items.push(item);
-		this.host.changed(this, 'item', this.items.length - 1);
-	}
-
-	private append(k: 'text' | 'thought', update: ChunkUpdate) {
-		const text = textOf(update.content);
-		const last = this.items.at(-1);
-		if (last?.k === k && last.mid === update.messageId && !('end' in last && last.end)) {
-			last.text += text;
-			this.host.changed(this, 'item', this.items.length - 1);
-		} else if (text) {
-			this.push(k === 'thought' ? { k, text, mid: update.messageId, start: Date.now() } : { k, text, mid: update.messageId });
-		}
-	}
-
 	readonly onUpdate = Effect.fnUntraced({ self: this }, function* (update: SessionUpdate) {
+		// `session/load` sends the old messages again before the session is open; they are already here.
+		const { transcript, listening } = this;
 		switch (update.sessionUpdate) {
+			case 'agent_message_chunk': return listening ? transcript.append('text', update) : undefined;
+			case 'agent_thought_chunk': return listening ? transcript.append('thought', update) : undefined;
+			case 'plan': return listening ? transcript.plan((update.entries ?? []).map(({ content, status }) => ({ content, status }))) : undefined;
+			case 'tool_call':
+			case 'tool_call_update':
+				yield* listening ? this.onStep(update, update.sessionUpdate === 'tool_call') : Effect.void;
+				return undefined;
 			case 'available_commands_update':
 				this.commands = (update.availableCommands ?? []).map(({ name, description }) => ({ name, description: (description ?? '').slice(0, 200) }));
-				this.host.changed(this, 'commands');
-				return;
-			case 'config_option_update':
-				this.setConfig(update);
-				return;
-			case 'current_mode_update':
-				if (this.mode) {
-					this.mode.value = update.currentModeId;
-					this.host.changed(this, 'options');
-				}
-				return;
+				return this.host.changed(this, 'commands');
+			case 'config_option_update': return this.setOptions(pickersOf(update, this.options));
+			case 'current_mode_update': return this.mode && this.setOptions(withValue(this.options, this.mode.id, update.currentModeId));
 			case 'usage_update':
 				if (update.size) {
 					this.usage = { used: update.used, size: update.size };
 					this.host.changed(this, 'state');
 				}
-				return;
+				return undefined;
 			case 'session_info_update':
 				if (update.title && !this.empty) {
 					this.title = update.title.slice(0, 120);
 					this.host.changed(this, 'state');
 				}
-				return;
-			default:
-		}
-		// `session/load` sends the old messages again before the session is open; they are already here.
-		if (!this.listening) {
-			return;
-		}
-		switch (update.sessionUpdate) {
-			case 'agent_message_chunk':
-				this.append('text', update);
-				return;
-			case 'agent_thought_chunk':
-				this.append('thought', update);
-				return;
-			case 'tool_call':
-			case 'tool_call_update':
-				yield* this.onTool(update);
-				return;
-			case 'plan':
-				this.onPlan((update.entries ?? []).map(({ content, status }) => ({ content, status })));
-				return;
-			default:
+				return undefined;
+			default: return update satisfies never;
 		}
 	});
 
-	private onPlan(entries: ReadonlyArray<{ readonly content: string; readonly status: string | null | undefined }>) {
-		// A new list replaces the one in this turn.
-		const turn = this.items.findLastIndex(item => item.k === 'user');
-		const index = this.items.findIndex((item, i) => i > turn && item.k === 'plan'), item = this.items[index];
-		if (item?.k === 'plan') {
-			item.entries = entries;
-			this.host.changed(this, 'item', index);
-		} else if (entries.length) {
-			this.push({ k: 'plan', entries });
+	/** Shows what the agent says of a step, and follows the files it edits. Undefined if the step does not show by itself. */
+	private readonly onStep = Effect.fnUntraced({ self: this }, function* (call: ToolCall, started: boolean) {
+		const { changes } = this, cwd = this.host.cwd ?? '';
+		const step = stepOf(call, cwd), item = this.transcript.step(step, started);
+		if (!item) {
+			return undefined;
 		}
-	}
-
-	/** The latest step of that name, and where it is. */
-	private step(id: string): readonly [ToolItem, number] | undefined {
-		const index = this.items.findLastIndex(item => item.k === 'tool' && item.id === id), item = this.items[index];
-		return item?.k === 'tool' ? [item, index] : undefined;
-	}
-
-	private readonly onTool = Effect.fnUntraced({ self: this }, function* (update: Omit<ToolUpdate, 'sessionUpdate'> & { readonly sessionUpdate: ToolUpdate['sessionUpdate'] }) {
-		const claude = fieldsOf(fieldsOf(update._meta)['claudeCode']), parent = claude['parentToolUseId'];
-		const nested = typeof parent === 'string' && parent !== '' && parent !== update.toolCallId;
-		const above = nested ? this.step(parent) : undefined;
-		if (above) {
-			// A subagent's steps show as its latest one, not as steps of the chat.
-			const [item, index] = above;
-			item.steps = (item.steps ?? 0) + (update.sessionUpdate === 'tool_call' ? 1 : 0);
-			item.step = update.title ?? item.step;
-			this.host.changed(this, 'item', index);
+		if (step.edits.length) {
+			changes.edits(step.id, step.edits);
 		}
-		if (!this.step(update.toolCallId)) {
-			if (nested && !update.content?.some(isDiff)) {
-				return;
-			}
-			this.push({ k: 'tool', id: update.toolCallId, kind: 'other', title: '', status: 'pending', diffs: [] });
-		}
-		const found = this.step(update.toolCallId);
-		if (!found) {
-			return;
-		}
-		const [item, index] = found;
-		item.kind = update.kind ?? item.kind;
-		item.title = update.title ?? item.title;
-		item.status = update.status ?? item.status;
-		if (update.locations?.length) {
-			item.locations = update.locations.map(({ path: name, line }) => ({ path: name, line }));
-		}
-		if (isFields(update.rawInput)) {
-			const { command, cmd, description } = update.rawInput;
-			item.command = commandOf(command ?? cmd) ?? item.command;
-			item.about = typeof description === 'string' ? description : item.about;
-		}
-		if (update.content) {
-			const diffs = update.content.filter(isDiff).filter(part => part.path);
-			if (diffs.length) {
-				const raw = diffs.map(part => ({ path: this.absolute(part.path), old: part.oldText ?? null, new: part.newText ?? '' }));
-				item.diffs = raw.map(diff => ({ path: diff.path, ...summarize(diff.old, diff.new) }));
-				item.kind = 'edit';
-				this.changes.edits(item.id, raw);
-			}
-			const text = update.content.filter(isContent).filter(part => part.content?.type === 'text').map(part => textOf(part.content)).join('\n');
-			if (text) {
-				item.output = clip(unfence(text));
-			}
-		} else if (typeof update.rawOutput === 'string' && !item.output) {
-			item.output = clip(update.rawOutput);
-		}
-		const { filePath, originalFile } = fieldsOf(claude['toolResponse']);
-		if (typeof filePath === 'string' && filePath && (typeof originalFile === 'string' || originalFile === null)) {
-			this.changes.original(item.id, this.absolute(filePath), originalFile);
+		if (step.original) {
+			changes.original(step.id, step.original.path, step.original.text);
 		}
 		if (unfinished(item)) {
 			if (['edit', 'delete', 'move'].includes(item.kind)) {
-				yield* this.changes.expect(item.id, (item.locations ?? []).map(location => this.absolute(location.path)));
+				yield* changes.expect(step.id, (item.locations ?? []).map(location => absolute(cwd, location.path)));
 			}
 		} else if (item.status !== 'completed') {
-			this.changes.dropped(item.id);
-		} else if (update.status) {
-			yield* this.changes.completed(item.id);
+			changes.dropped(step.id);
+		} else if (step.status) {
+			yield* changes.completed(step.id);
 		}
-		this.host.changed(this, 'item', index);
+		return item;
 	});
-
-	private absolute(name: string) {
-		return name.startsWith('file:') ? fileURLToPath(name) : path.resolve(this.host.cwd ?? '', name);
-	}
 
 	readonly keep = Effect.fn('Thread.keep')({ self: this }, function* (files: ReadonlyArray<string>) {
 		this.changes.keep(files);
@@ -594,41 +460,9 @@ export class Thread implements Session {
 		if (!this.listening) {
 			return cancelled; // No turn would end the question.
 		}
-		yield* this.onTool({ sessionUpdate: 'tool_call_update', ...toolCall });
-		const id = toolCall.toolCallId, found = this.step(id);
-		if (!found || this.turn?.stopped) {
-			return cancelled;
-		}
-		yield* this.answer(id, undefined); // An agent that asks twice about one step waits for the last question only.
-		const [item, index] = found, question = yield* Deferred.make<PermissionOutcome>();
-		item.ask = options.map(({ optionId, name, kind }) => ({ id: optionId, name, kind }));
-		this.permissions.set(id, question);
-		this.host.changed(this, 'item', index);
-		this.host.changed(this, 'state');
-		return yield* Deferred.await(question);
+		const item = yield* this.onStep(toolCall, false);
+		return item && !this.turn?.stopped ? yield* this.transcript.ask(item.id, options) : cancelled;
 	});
-
-	/** Answers what the agent asked about a step. No option means no answer. */
-	readonly answer = Effect.fn('Thread.answer')({ self: this }, function* (id: string, optionId: string | undefined) {
-		const question = this.permissions.get(id);
-		if (!question) {
-			return;
-		}
-		this.permissions.delete(id);
-		const found = this.step(id), option = found?.[0].ask?.find(each => each.id === optionId);
-		const outcome: PermissionOutcome = option ? { outcome: 'selected', optionId: option.id } : cancelled;
-		if (found) {
-			const [item, index] = found;
-			delete item.ask;
-			if (option?.kind.startsWith('reject')) {
-				item.rejected = true;
-			}
-			this.host.changed(this, 'item', index);
-		}
-		yield* Deferred.succeed(question, outcome);
-	});
-
-	private readonly cancelQuestions = Effect.suspend(() => Effect.forEach([...this.permissions.keys()], id => this.answer(id, undefined), { discard: true }));
 
 	/** Ends what the chat does, its session included, also one that is still being opened. */
 	readonly close = Effect.gen({ self: this }, function* () {
@@ -650,28 +484,4 @@ function promptOf({ text, files, images }: Message, { capabilities }: Connection
 			: { type: 'text', text: `${name}, lines ${range}:\n\`\`\`\n${part}\n\`\`\`` };
 	});
 	return [{ type: 'text', text }, ...attached, ...capabilities.image ? images.map(image => ({ type: 'image', ...image })) : []];
-}
-
-/** The command line of a step, as the reader would type it. */
-function commandOf(command: unknown) {
-	if (Array.isArray(command)) {
-		const words = command.map(String);
-		return /^-l?c$/.test(words[1] ?? '') ? words[2] : words.join(' ');
-	}
-	return typeof command === 'string' ? unwrap(command) : undefined;
-}
-
-const unfence = (text: string) => /^```[^\n]*\n([\s\S]*?)\n?```\s*$/.exec(text)?.[1] ?? text;
-/** `/bin/zsh -lc 'npm test'`, as Codex runs everything, is `npm test` to the reader. */
-function unwrap(command: string) {
-	const [, quote, inner = ''] = /^(?:\/\S*\/)?(?:ba|z)?sh -l?c (['"])([\s\S]*)\1$/.exec(command) ?? [];
-	if (!quote) {
-		return command;
-	}
-	return quote === '"' ? inner.replaceAll(/\\(["\\$`])/g, '$1') : inner.replaceAll(`'\\''`, `'`);
-}
-
-function clip(output: string) {
-	const text = plain(output);
-	return text.length > maxOutput ? `…${text.slice(-maxOutput)}` : text;
 }

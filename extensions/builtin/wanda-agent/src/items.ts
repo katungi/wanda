@@ -41,12 +41,8 @@ type StreamItem = Mutable<typeof TextItem.Type> | Mutable<typeof ThoughtItem.Typ
 export type Item = typeof UserItem.Type | StreamItem | ToolItem | PlanItem | typeof NoteItem.Type | typeof ErrorItem.Type;
 
 /** The text an edit replaced and the one it left, null for no file. `mixed`: something else changed the file in between. */
-export interface Change {
-	readonly before: string | null;
-	after: string | null;
-	mixed?: boolean | undefined;
-}
 const Change = Schema.Struct({ before: Schema.NullOr(Schema.String), after: Schema.NullOr(Schema.String), mixed: Schema.optional(Schema.Boolean) });
+export type Change = Mutable<typeof Change.Type>;
 
 const decodeItem = Schema.decodeUnknownOption(Schema.Union([UserItem, TextItem, ThoughtItem, ToolItem, PlanItem, NoteItem, ErrorItem]));
 const SavedThread = Schema.Struct({

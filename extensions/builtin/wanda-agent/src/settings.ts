@@ -4,7 +4,8 @@ import type { ExtensionContext, Memento } from 'vscode';
 import { decodeDetected } from './agents.ts';
 import type { AgentInfo } from './agents.ts';
 import { editor, stored } from './editor.ts';
-import type { Option, Preferences } from './preferences.ts';
+import type { Picker } from './pickers.ts';
+import type { Preferences } from './preferences.ts';
 
 const text = Schema.optional(Schema.String);
 const decodeText = Schema.decodeUnknownOption(Schema.String);
@@ -54,10 +55,10 @@ export class AgentSettings {
 	readonly finishSetup = Effect.suspend(() => remember(this.user, 'onboarded', true));
 
 	/** What an agent offered last time, for its chats to show until it runs. */
-	options(agentId: string): ReadonlyArray<Option> {
+	options(agentId: string): ReadonlyArray<Picker> {
 		return stored(this.user, `options.${agentId}`, decodeOptions)?.options ?? [];
 	}
-	saveOptions(agentId: string, options: ReadonlyArray<Option>) {
+	saveOptions(agentId: string, options: ReadonlyArray<Picker>) {
 		return Effect.suspend(() => (JSON.stringify(options) === JSON.stringify(this.options(agentId)) ? Effect.void : remember(this.user, `options.${agentId}`, { options })));
 	}
 

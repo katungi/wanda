@@ -281,7 +281,7 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 	}
 
 	private sendState() {
-		const { current } = this, waiting = current.permissions.size, { detected } = this.services.settings;
+		const { current } = this, waiting = current.transcript.questions, { detected } = this.services.settings;
 		const agent = this.agent(current.agentId);
 		this.services.page.badge(waiting);
 		this.post({
@@ -327,7 +327,7 @@ export class ChatView implements WebviewViewProvider, ThreadHost {
 			// Without messages there is no place in the chat to say why.
 			case 'configure': return yield* current.configure(message.id, message.value).pipe(Effect.catch(error => current.empty ? Effect.fail(error) : Effect.sync(() => { current.fail(error); })));
 			case 'agent': return yield* this.setAgent(message.id);
-			case 'answer': return yield* current.answer(message.id, message.option ?? undefined);
+			case 'answer': return yield* current.transcript.answer(message.id, message.option ?? undefined);
 			case 'newChat': return yield* this.newChat;
 			case 'openThread': return yield* this.openThread(message.id);
 			case 'deleteThread': return yield* this.deleteThread(message.id);
