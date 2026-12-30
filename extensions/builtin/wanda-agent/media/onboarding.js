@@ -35,7 +35,8 @@
 		const command = login ? agent.login : agent.install;
 		if (!command) { return h('div.setup.none'); }
 		return h('div.setup', null, h('p', null, login ? `Sign in to ${agent.name} with your own account. Wanda never sees your password.` : agent.outdated ? `${agent.name} is too old to work with Wanda. Update it with:` : `Install ${agent.name} with its own installer:`),
-			h('div.command', null, h('code', null, command), h('button.secondary', { onclick: () => post('run', { id: agent.id, login }) }, 'Run in Terminal')),
+			login && agent.signIn ? h('button.secondary', { onclick: () => post('run', { id: agent.id, login }) }, `Sign In to ${agent.name}`)
+				: h('div.command', null, h('code', null, command), h('button.secondary', { onclick: () => post('run', { id: agent.id, login }) }, 'Run in Terminal')),
 			h('button.link', { onclick: () => post('refresh') }, 'Check Again'));
 	}
 
