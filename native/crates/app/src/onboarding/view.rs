@@ -310,13 +310,12 @@ impl Render for Onboarding {
         #[cfg(target_os = "macos")]
         self.show_window_buttons(now, window);
         self.controls.clear();
-        let viewport = window.viewport_size();
-        let (width, height): (f32, f32) = (viewport.width.into(), viewport.height.into());
         let palette = self.palette(now);
         let appears = self.appears_at.map_or(1., |at| smoothstep((now - at) / WINDOW_FADE_MS));
         let reveal = self.reveal(now);
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let aurora = {
+            let (width, height): (f32, f32) = (window.viewport_size().width.into(), window.viewport_size().height.into());
             let mut aurora = palette.aurora();
             aurora.center = [width / 2., height / 2.];
             aurora.half_size = [width / 2. + 3., height / 2. + 3.];
@@ -347,7 +346,7 @@ impl Render for Onboarding {
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let light = {
             // Without the shader the background is still.
-            let shade = |amount: f32| rgba(std::array::from_fn(|i| (palette.base[i] + palette.body[i] * amount).min(1.)), appears);
+            let shade = move |amount: f32| rgba(std::array::from_fn(|i| (palette.base[i] + palette.body[i] * amount).min(1.)), appears);
             canvas(|_, _, _| (), move |bounds, (), window, _| window.paint_quad(gpui::fill(bounds, gpui::linear_gradient(150., gpui::linear_color_stop(shade(0.1), 0.), gpui::linear_color_stop(shade(0.6), 1.)))))
         };
         div()
