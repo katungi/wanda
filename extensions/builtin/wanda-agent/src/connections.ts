@@ -1,4 +1,4 @@
-import { Context, Data, Deferred, Effect, Layer, Option, Scope } from 'effect';
+import { Context, Data, Deferred, Effect, Fiber, Layer, Option, Scope } from 'effect';
 import { makeAcpClient } from './acp.ts';
 import type { AcpClient } from './acp.ts';
 import { Agents } from './agents.ts';
@@ -7,7 +7,6 @@ import { AgentClosed, AgentRefused } from './errors.ts';
 import { Processes } from './processes.ts';
 import { capabilitiesOf, decodePermission, decodeUpdate, fieldsOf } from './protocol.ts';
 import type { Capabilities, Fields, Permission, PermissionOutcome, SessionUpdate } from './protocol.ts';
-import { makeShared } from './shared.ts';
 
 const protocolVersion = 1;
 /** How many updates to keep of a session that no chat has yet. */
@@ -31,14 +30,18 @@ export interface Connection {
 }
 export type ConnectionFailure = LaunchFailure | AgentClosed | AgentRefused;
 
-/** Where an agent is. One that ended has no stage. */
-type Stage = Data.TaggedEnum<{
-	/** Its command is looked up, or its adapter installed. */
-	Launching: { readonly stopped: Deferred.Deferred<never, AgentClosed> };
-	/** It says hello, or serves its chats. */
-	Started: { readonly client: AcpClient };
-}>;
-const { Launching, Started, $match } = Data.taggedEnum<Stage>();
+/** The process of an agent, from the moment it is wanted. */
+interface Process {
+	/** Fails once the process is over, or is not wanted any more: nothing of it goes on after that. */
+	readonly ended: Deferred.Deferred<never, AgentClosed>;
+	/** Undefined while its command is looked up, or its adapter installed. */
+	client: AcpClient | undefined;
+}
+interface Running {
+	readonly process: Process;
+	/** Ends when the agent said hello. */
+	readonly starting: Fiber.Fiber<Connection, ConnectionFailure>;
+}
 
 /** A session, by what the agent sends about it. */
 type Listener = Data.TaggedEnum<{
@@ -52,6 +55,71 @@ const { Early, Open, Left, $is: isListener } = Data.taggedEnum<Listener>();
 
 const restarted = () => new AgentClosed({ message: 'The agent was restarted, so this ended early.', reason: 'restarted' });
 const disposed = () => new AgentClosed({ message: 'The agent was closed.', reason: 'disposed' });
+
+/** The sessions of one process, and what the agent sends to them. */
+function makeSessions(name: string) {
+	const listeners = new Map<string, Listener>();
+
+	const onNotification = Effect.fnUntraced(function* (method: string, params: Fields) {
+		if (method !== 'session/update') {
+			return; // Agents also report sign-in and quota state, which the chat does not show.
+		}
+		const decoded = decodeUpdate(params);
+		if (Option.isNone(decoded)) {
+			yield* Effect.logWarning(`${name}: skipped an update that is not valid`);
+			return;
+		}
+		const { sessionId, update } = decoded.value;
+		if (!update) {
+			return;
+		}
+		const listener = listeners.get(sessionId) ?? Early({ updates: [] });
+		if (isListener('Open')(listener)) {
+			yield* listener.session.onUpdate(update);
+		} else if (isListener('Early')(listener)) {
+			listeners.set(sessionId, Early({ updates: [...listener.updates, update].slice(-maxEarly) }));
+		}
+	});
+
+	const onRequest = Effect.fnUntraced(function* (method: string, params: Fields) {
+		const { sessionId } = params;
+		const listener = typeof sessionId === 'string' ? listeners.get(sessionId) : undefined;
+		if (method !== 'session/request_permission' || listener?._tag !== 'Open') {
+			return yield* new AgentRefused({ message: `Wanda does not support ${method}`, code: methodNotFound });
+		}
+		const permission = decodePermission(params);
+		if (Option.isNone(permission)) {
+			return yield* new AgentRefused({ message: 'Invalid permission request', code: invalidParams });
+		}
+		return { outcome: yield* listener.session.onPermission(permission.value) };
+	});
+
+	const attach = Effect.fnUntraced(function* (id: string, session: Session) {
+		const before = listeners.get(id);
+		listeners.set(id, Open({ session }));
+		yield* before?._tag === 'Early' ? Effect.forEach(before.updates, update => session.onUpdate(update), { discard: true }) : Effect.void;
+	});
+	const detach = (id: string) => { listeners.set(id, Left()); };
+	const disconnect = () => {
+		for (const listener of listeners.values()) {
+			if (isListener('Open')(listener)) {
+				listener.session.onDisconnect();
+			}
+		}
+	};
+	return { onNotification, onRequest, attach, detach, disconnect };
+}
+
+/** Gives what the agent says it can do. */
+const greet = (client: AcpClient, { name }: Agent, version: string) => client.request('initialize', {
+	protocolVersion, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'wanda', title: 'Wanda', version },
+}).pipe(
+	Effect.timeoutOrElse({ duration: '1 minute', orElse: () => Effect.fail(new AgentClosed({ message: `${name} did not answer, so Wanda closed it.`, reason: 'unresponsive' })) }),
+	Effect.map(fieldsOf),
+	Effect.filterOrFail(
+		({ protocolVersion: theirs }) => theirs === protocolVersion,
+		() => new AgentClosed({ message: `${name} speaks another version of the Agent Client Protocol than Wanda. Update ${name} or Wanda.`, reason: 'version' })),
+	Effect.map(info => capabilitiesOf(info['agentCapabilities'])));
 
 /** One running process per agent, shared by its chats. */
 export class Connections extends Context.Service<Connections, {
@@ -70,120 +138,72 @@ export class Connections extends Context.Service<Connections, {
 		const agents = yield* Agents;
 		const processes = yield* Processes;
 		const scope = yield* Effect.scope;
-		const running = makeShared<Connection, ConnectionFailure>(scope, { keep: true });
-		const stages = new Map<string, Stage>();
+		const agentsRunning = new Map<string, Running>();
 
-		/** The next chat that needs the agent starts it again. A stage that is over already changes nothing. */
-		const leave = (id: string, stage: Stage | undefined) => {
-			if (stage && stages.get(id) === stage) {
-				stages.delete(id);
-				running.forget(id);
+		/** The next chat that needs the agent starts it again. A process that another one replaced changes nothing. */
+		const forget = (id: string, process: Process) => {
+			if (agentsRunning.get(id)?.process === process) {
+				agentsRunning.delete(id);
 			}
 		};
-		const end = (id: string, error: AgentClosed) => Effect.suspend(() => {
-			const stage = stages.get(id);
-			leave(id, stage);
-			return stage ? $match(stage, { Launching: ({ stopped }) => Effect.asVoid(Deferred.fail(stopped, error)), Started: ({ client }) => client.dispose(error) }) : Effect.void;
+		/** Waits until the process is gone. */
+		const end = Effect.fnUntraced(function* (id: string, error: AgentClosed) {
+			const running = agentsRunning.get(id);
+			if (!running) {
+				return;
+			}
+			const { process, starting } = running;
+			forget(id, process);
+			yield* process.client?.close(error) ?? Effect.void;
+			yield* Deferred.fail(process.ended, error);
+			yield* Fiber.await(starting);
+			yield* process.client?.dispose(error) ?? Effect.void;
 		});
-		const endAll = (error: AgentClosed) => Effect.suspend(() => Effect.forEach([...stages.keys()], id => end(id, error), { concurrency: 'unbounded', discard: true }));
+		const endAll = (error: AgentClosed) => Effect.suspend(() => Effect.forEach([...agentsRunning.keys()], id => end(id, error), { concurrency: 'unbounded', discard: true }));
 
-		const start = Effect.fnUntraced(function* (agent: Agent, cwd: string, onProgress: Progress) {
-			const stopped = yield* Deferred.make<never, AgentClosed>(), launching = Launching({ stopped });
-			stages.set(agent.id, launching);
-			const launch = yield* Effect.raceFirst(agents.launch(agent, cwd, onProgress), Deferred.await(stopped)).pipe(Effect.onError(() => Effect.sync(() => { leave(agent.id, launching); })));
+		const start = Effect.fnUntraced(function* (agent: Agent, cwd: string, onProgress: Progress, process: Process) {
+			const launch = yield* agents.launch(agent, cwd, onProgress);
 			yield* onProgress(`Starting ${agent.name}`);
-			const listeners = new Map<string, Listener>();
-			let ended: AgentClosed | undefined, stage: Stage = launching;
-
-			const onNotification = Effect.fnUntraced(function* (method: string, params: Fields) {
-				if (method !== 'session/update') {
-					return; // Agents also report sign-in and quota state, which the chat does not show.
-				}
-				const decoded = decodeUpdate(params);
-				if (Option.isNone(decoded)) {
-					yield* Effect.logWarning(`${agent.name}: skipped an update that is not valid`);
-					return;
-				}
-				const { sessionId, update } = decoded.value;
-				if (!update) {
-					return;
-				}
-				const listener = listeners.get(sessionId) ?? Early({ updates: [] });
-				if (isListener('Open')(listener)) {
-					yield* listener.session.onUpdate(update);
-				} else if (isListener('Early')(listener)) {
-					listeners.set(sessionId, Early({ updates: [...listener.updates, update].slice(-maxEarly) }));
-				}
-			});
-
-			const onRequest = Effect.fnUntraced(function* (method: string, params: Fields) {
-				const { sessionId } = params;
-				const listener = typeof sessionId === 'string' ? listeners.get(sessionId) : undefined;
-				if (method !== 'session/request_permission' || listener?._tag !== 'Open') {
-					return yield* new AgentRefused({ message: `Wanda does not support ${method}`, code: methodNotFound });
-				}
-				const permission = decodePermission(params);
-				if (Option.isNone(permission)) {
-					return yield* new AgentRefused({ message: 'Invalid permission request', code: invalidParams });
-				}
-				return { outcome: yield* listener.session.onPermission(permission.value) };
-			});
-
-			const client: AcpClient = yield* makeAcpClient(launch, {
-				onNotification, onRequest,
-				onExit: Effect.fnUntraced(function* (error) {
-					ended = error;
-					leave(agent.id, stage);
-					for (const listener of listeners.values()) {
-						if (isListener('Open')(listener)) {
-							listener.session.onDisconnect();
-						}
-					}
-					yield* Effect.logInfo(`${agent.name}: ${error.message}`);
-				}),
-			}).pipe(Effect.provideService(Scope.Scope, scope), Effect.provideService(Processes, processes));
-			if (ended) {
-				return yield* ended;
-			}
-			if (stages.get(agent.id) !== launching) {
-				yield* client.close(disposed());
-				return yield* Deferred.await(stopped);
-			}
-			stage = Started({ client });
-			stages.set(agent.id, stage);
-
-			const info = yield* client.request('initialize', {
-				protocolVersion, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'wanda', title: 'Wanda', version },
-			}).pipe(
-				Effect.timeoutOrElse({ duration: '1 minute', orElse: () => Effect.fail(new AgentClosed({ message: `${agent.name} did not answer, so Wanda closed it.`, reason: 'unresponsive' })) }),
-				Effect.map(fieldsOf),
-				Effect.filterOrFail(
-					({ protocolVersion: theirs }) => theirs === protocolVersion,
-					() => new AgentClosed({ message: `${agent.name} speaks another version of the Agent Client Protocol than Wanda. Update ${agent.name} or Wanda.`, reason: 'version' })),
-				Effect.tapError(error => client.close(error._tag === 'AgentClosed' ? error : new AgentClosed({ message: error.message, reason: 'invalid' }))),
-				Effect.onInterrupt(() => client.close(disposed())));
-
-			const connection: Connection = {
-				client, capabilities: capabilitiesOf(info['agentCapabilities']),
-				attach: Effect.fnUntraced(function* (id, session) {
-					if (ended) {
-						return yield* ended;
-					}
-					const before = listeners.get(id);
-					listeners.set(id, Open({ session }));
-					yield* before?._tag === 'Early' ? Effect.forEach(before.updates, update => session.onUpdate(update), { discard: true }) : Effect.void;
-					return undefined;
-				}),
-				detach: id => { listeners.set(id, Left()); },
-			};
-			return connection;
+			const { onNotification, onRequest, attach, detach, disconnect } = makeSessions(agent.name);
+			// Only the hello can be interrupted, so that no process starts without someone to close it.
+			return yield* Effect.uninterruptibleMask(restore => Effect.gen(function* () {
+				const client: AcpClient = yield* makeAcpClient(launch, {
+					onNotification, onRequest,
+					onExit: Effect.fnUntraced(function* (error) {
+						yield* Deferred.fail(process.ended, error);
+						forget(agent.id, process);
+						disconnect();
+						yield* Effect.logInfo(`${agent.name}: ${error.message}`);
+					}),
+				}).pipe(Effect.provideService(Scope.Scope, scope), Effect.provideService(Processes, processes));
+				process.client = client;
+				const capabilities = yield* restore(greet(client, agent, version)).pipe(
+					Effect.tapError(error => client.close(error._tag === 'AgentClosed' ? error : new AgentClosed({ message: error.message, reason: 'invalid' }))),
+					Effect.onInterrupt(() => client.close(disposed())));
+				const connection: Connection = {
+					client, capabilities, detach,
+					attach: (id, session) => Deferred.isDone(process.ended).pipe(Effect.flatMap(ended => ended ? Deferred.await(process.ended) : attach(id, session))),
+				};
+				return connection;
+			}));
 		});
 
-		const get = Effect.fn('Connections.get')((agent: Agent, cwd: string, onProgress: Progress) => running.run(agent.id, start(agent, cwd, onProgress)));
+		const get = Effect.fn('Connections.get')(function* (agent: Agent, cwd: string, onProgress: Progress) {
+			let running = agentsRunning.get(agent.id);
+			if (!running) {
+				const process: Process = { ended: Deferred.makeUnsafe(), client: undefined };
+				const starting = yield* Effect.raceFirst(start(agent, cwd, onProgress, process), Deferred.await(process.ended)).pipe(
+					Effect.onError(() => Effect.sync(() => { forget(agent.id, process); })),
+					Effect.forkIn(scope));
+				running = { process, starting };
+				agentsRunning.set(agent.id, running);
+			}
+			return yield* Fiber.join(running.starting);
+		});
 		const stop = Effect.fn('Connections.stop')((agentId: string) => end(agentId, restarted()));
 		const dispose = endAll(disposed());
 		yield* Effect.addFinalizer(() => dispose);
 
-		return Connections.of({ get, stop, restart: endAll(restarted()), dispose, clients: () => [...stages.values()].flatMap(stage => (stage._tag === 'Started' ? [stage.client] : [])) });
+		return Connections.of({ get, stop, restart: endAll(restarted()), dispose, clients: () => [...agentsRunning.values()].flatMap(({ process }) => process.client ?? []) });
 	}));
 }

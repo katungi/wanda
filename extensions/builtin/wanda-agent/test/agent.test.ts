@@ -286,6 +286,22 @@ it.live('restarting the agents also ends one that is still looked up', () => Eff
 	expect([thread.running, thread.items.at(-1)?.k]).toEqual([false, 'note']);
 }));
 
+it.live('restarting an agent that says hello ends it for all who wait, and the next one starts anew', () => Effect.gen(function* () {
+	const { connections } = yield* connect(['ignore:initialize']);
+	const get = connections.get({ id: 'fake', name: 'Fake', plan: '', bin: 'fake' }, folder, () => Effect.void);
+	const gone = yield* Effect.forkChild(get), waiting = yield* Effect.forkChild(Effect.flip(get));
+	yield* until(() => connections.clients().length > 0);
+	const pids = connections.clients().map(({ pid }) => pid);
+	yield* Fiber.interrupt(gone);
+	expect(pids.map(alive)).toEqual([true]);
+	yield* connections.restart;
+	expect([pids.map(alive), connections.clients(), yield* Fiber.join(waiting)]).toMatchObject([[false], [], { reason: 'restarted' }]);
+	const next = yield* Effect.forkChild(get);
+	yield* until(() => connections.clients().length > 0);
+	expect(connections.clients()[0]?.pid).not.toBe(pids[0]);
+	yield* Fiber.interrupt(next);
+}));
+
 // Sessions
 
 /** What the agent got with a method, once it did. */
