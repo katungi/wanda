@@ -9,7 +9,6 @@ export default defineConfig({
 	rules: {
 		// Not evaluated yet.
 		'no-promise-executor-return': 'off',
-		'no-redeclare': 'off',
 		'no-undef': 'off',
 		'no-unused-expressions': 'off',
 		'quality/no-array-filter-map': 'off',

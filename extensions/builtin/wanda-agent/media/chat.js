@@ -50,14 +50,14 @@
 
 	// Markdown: an agent's HTML shows as text, and the result is sanitized as well
 
-	const escape = text => text.replaceAll(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
-	const highlight = (code, language) => language && hljs.getLanguage(language) ? hljs.highlight(code, { language, ignoreIllegals: true }).value : escape(code);
+	const escapeHtml = text => text.replaceAll(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
+	const highlight = (code, language) => language && hljs.getLanguage(language) ? hljs.highlight(code, { language, ignoreIllegals: true }).value : escapeHtml(code);
 	const renderer = new marked.Renderer();
-	renderer.html = ({ text }) => escape(text);
-	renderer.image = ({ text, href }) => `<a href="${escape(href)}">${escape(text || href)}</a>`;
+	renderer.html = ({ text }) => escapeHtml(text);
+	renderer.image = ({ text, href }) => `<a href="${escapeHtml(href)}">${escapeHtml(text || href)}</a>`;
 	renderer.code = ({ text, lang }) => {
 		const [language, file] = (lang ?? '').split(/[:\s]/).filter(Boolean);
-		return `<div class="code"><div class="code-head"><span>${escape(file ?? language ?? '')}</span><button type="button" class="ghost copy" title="Copy"></button></div><pre><code>${highlight(text, language)}</code></pre></div>`;
+		return `<div class="code"><div class="code-head"><span>${escapeHtml(file ?? language ?? '')}</span><button type="button" class="ghost copy" title="Copy"></button></div><pre><code>${highlight(text, language)}</code></pre></div>`;
 	};
 	function markdown(element, text) {
 		element.innerHTML = DOMPurify.sanitize(marked.parse(text, { renderer, gfm: true, breaks: true, async: false }), { FORBID_TAGS: ['style', 'img', 'form', 'input', 'svg', 'math'], FORBID_ATTR: ['style', 'id'] });
