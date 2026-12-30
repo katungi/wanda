@@ -1,12 +1,15 @@
-name: macOS Release
+name: macOS
+
+# Packages both archs. .github/workflows/release.yml calls it for a release; a run by hand publishes nothing.
+# The apps are ad-hoc signed until the repository variable SIGN_MACOS is `true`: then `sign` and `disk-image` sign and
+# notarize them, on main only (docs/packaging.md "Signing and notarization").
 
 on:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+.[0-9]+-insider']
+  workflow_call:
   workflow_dispatch:
     inputs:
       prerelease:
-        description: Build Insiders on main (tags determine the channel automatically)
+        description: Build Insiders
         type: boolean
         default: false
 
@@ -15,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    if: vars.SIGN_MACOS != 'true' || github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 300
     strategy:
@@ -39,13 +42,36 @@ jobs:
             cargo build --release -p app --locked
           fi
       - name: Stage app without signing credentials
+        if: vars.SIGN_MACOS == 'true'
         env:
           REF: ${{ github.workspace }}/upstream
           ARCH: ${{ matrix.arch }}
-          PRERELEASE: ${{ ((github.ref_type == 'tag' && endsWith(github.ref, '-insider')) || (github.ref_type != 'tag' && inputs.prerelease)) && '1' || '' }}
+          PRERELEASE: ${{ inputs.prerelease && '1' || '' }}
           STAGE_MACOS: '1'
         run: port/tools/macos/package-app
+      # An ad-hoc signed app can never apply an update (app/src/update/install.rs `verify_signature`), so it has no feed.
+      - name: Package ad-hoc signed app
+        if: vars.SIGN_MACOS != 'true'
+        env:
+          REF: ${{ github.workspace }}/upstream
+          ARCH: ${{ matrix.arch }}
+          PRERELEASE: ${{ inputs.prerelease && '1' || '' }}
+          PRODUCT: '{"updateUrl": ""}'
+          DMG: '1'
+        run: |
+          command -v uvx >/dev/null || brew install uv
+          port/tools/macos/package-app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: vars.SIGN_MACOS != 'true'
+        with:
+          name: darwin-${{ matrix.arch }}
+          path: |
+            native/target/Wanda-*-darwin-${{ matrix.arch }}.zip
+            native/target/Wanda-*-darwin-${{ matrix.arch }}.dmg
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: vars.SIGN_MACOS == 'true'
         with:
           name: unsigned-darwin-${{ matrix.arch }}
           retention-days: 1
@@ -55,6 +81,7 @@ jobs:
 
   sign:
     needs: build
+    if: vars.SIGN_MACOS == 'true'
     runs-on: macos-26
     environment: macos-signing
     timeout-minutes: 120
@@ -112,7 +139,7 @@ jobs:
       - name: Build and verify disk image from signed update ZIP
         run: |
           command -v uvx >/dev/null || brew install uv
-          port/tools/macos/release-dmg release/RSCode-*-darwin-${{ matrix.arch }}.zip
+          port/tools/macos/release-dmg release/Wanda-*-darwin-${{ matrix.arch }}.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: darwin-${{ matrix.arch }}-dmg

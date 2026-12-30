@@ -13,15 +13,16 @@ import { vscodeSrc } from '../lib/vscode-src.ts';
 const root = join(import.meta.dir, '../../..');
 
 // A latest build is a VS Code stable build, quality `stable`; a pre-release is an Insiders build: quality `insider` and
-// version `<VERSION>-insider`, as gulpfile.vscode.ts writes them. `commit` and `date` identify the build to the update
-// service (update.rs `Build`); `release`, the port's build of that version, comes from port/product.json. Env: VERSION,
+// version `<VERSION>-insider`, as gulpfile.vscode.ts writes them; VERSION is Wanda's, from port/product.json. `commit` and `date` identify the build to the update
+// service (update.rs `Build`). Env: VERSION,
 // PRERELEASE=1, PRODUCT (a JSON object merged in, for tests).
 export async function buildProduct() {
 	const prerelease = process.env.PRERELEASE === '1';
-	const version = (process.env.VERSION ?? JSON.parse(readFileSync(join(vscodeSrc, 'package.json'), 'utf8')).version) + (prerelease ? '-insider' : '');
+	const portProduct = JSON.parse(readFileSync(join(root, 'port/product.json'), 'utf8'));
+	const version = (process.env.VERSION ?? portProduct.version) + (prerelease ? '-insider' : '');
 	return {
 		...JSON.parse(readFileSync(join(vscodeSrc, 'product.json'), 'utf8')),
-		...JSON.parse(readFileSync(join(root, 'port/product.json'), 'utf8')),
+		...portProduct,
 		version,
 		quality: prerelease ? 'insider' : 'stable',
 		commit: (await Bun.$`git rev-parse HEAD`.cwd(root).text()).trim(),
@@ -283,15 +284,19 @@ async function installNodeGyp() {
 	return nodeGyp;
 }
 
-// The version users see (product.rs `with_release`): `1.148.0.1`, `1.148.0.1-insider`. Extensions keep `version`.
-export function displayVersion(product: { version: string; release: number }) {
+// The version users see (product.rs `with_release`): `0.1.0`, `0.1.0-insider`; a product with a `release`, as RSCode's, has it as a
+// fourth number. Extensions see VS Code's version.
+export function displayVersion(product: { version: string; release?: number }) {
+	if (!product.release) {
+		return product.version;
+	}
 	const [numbers, quality] = product.version.split('-', 2);
 	return `${numbers}.${product.release}${quality ? `-${quality}` : ''}`;
 }
 
 // The update archive's feed entries (port/notes.md "Update feed"), written next to `archive`: the archive goes on the
 // release tagged TAG (default v<display version>), the entries on the feeds the GitHub release channels read.
-export async function writeFeedEntries(archive: string, product: { version: string; release: number; commit: string; date: string; quality: string; updateUrl: string }, platform: string, arch: string) {
+export async function writeFeedEntries(archive: string, product: { version: string; release?: number; commit: string; date: string; quality: string; updateUrl: string }, platform: string, arch: string) {
 	const dir = dirname(archive);
 	const prerelease = product.quality !== 'stable';
 	const sha256hash = new Bun.CryptoHasher('sha256').update(await Bun.file(archive).arrayBuffer()).digest('hex');

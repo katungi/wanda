@@ -126,7 +126,11 @@ fn about_details((os_type, arch, release): &(String, String, String)) -> String 
         "Version: {0}\nCommit: {1}\nDate: {2}\nElectron: {3}\nElectronBuildId: {4}\nChromium: {5}\nNode.js: {6}\nV8: {7}\n@github/copilot: {8}\n@microsoft/copilot-sdk: {9}\nOS: {10}",
         &[&version, &commit, &date, unused, unused, unused, unused, unused, unused, unused, &os],
     );
-    details.lines().filter(|line| !line.contains(unused)).collect::<Vec<_>>().join("\n")
+    let mut lines: Vec<&str> = details.lines().filter(|line| !line.contains(unused)).collect();
+    // Port addition: Wanda has versions of its own, so name the VS Code version extensions see.
+    let vscode = format!("VS Code: {}", *crate::VERSION);
+    lines.push(&vscode);
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -138,15 +142,14 @@ mod tests {
         crate::product::load(std::path::Path::new(env!("VSCODE_SRC")), false);
         let details = about_details(&("Test OS".into(), "test-arch".into(), "1.0".into()));
         let lines: Vec<&str> = details.lines().collect();
-        let release = crate::product::get("release").as_u64().unwrap();
-        let version = format!("1.151.0.{release}");
+        let version = crate::product::display_version();
         assert_eq!(lines[0], format!("Version: {version}"));
-        assert_eq!(&lines[1..], ["Commit: Unknown", "Date: Unknown", "OS: Test OS test-arch 1.0"]);
+        assert_eq!(&lines[1..], ["Commit: Unknown", "Date: Unknown", "OS: Test OS test-arch 1.0", "VS Code: 1.151.0"]);
         let _pack = crate::nls::test_pack::set(serde_json::json!({
             "vs/platform/dialogs/electron-browser/dialog": { "aboutDetail": "System: {10}\nElectron: {3}\nWersja: {0}" }
         }));
         let localized = about_details(&("Test OS".into(), "test-arch".into(), "1.0".into()));
-        assert_eq!(localized, format!("System: Test OS test-arch 1.0\nWersja: {version}"));
+        assert_eq!(localized, format!("System: Test OS test-arch 1.0\nWersja: {version}\nVS Code: 1.151.0"));
     }
 
     #[cfg(unix)]

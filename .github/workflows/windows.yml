@@ -2,16 +2,13 @@ name: Windows
 
 # Builds the app on Windows x64, runs the app and exthost tests there, the ones that need Windows included
 # (port/tools/build/windows-build only cross-compiles them), smoke-runs the build and its package, then packages the zip
-# and both setup scopes, checks install/uninstall and updates the user setup from a local feed. Release tags also run the signed build; publishing a release stays a manual step (port/notes.md "Update feed").
+# and both setup scopes, checks install/uninstall and updates the user setup from a local feed.
+# .github/workflows/release.yml calls it for a release; a run by hand publishes nothing. The packages are unsigned until
+# the repository variable SIGN_WINDOWS is `true`: then `sign` signs them, on main only (docs/packaging.md "Windows releases").
 on:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+.[0-9]+-insider']
+  workflow_call:
   workflow_dispatch:
     inputs:
-      release:
-        description: Sign release packages on main (version tags always sign)
-        type: boolean
-        default: false
       prerelease:
         description: An Insiders build (quality insider, version <VERSION>-insider)
         type: boolean
@@ -26,7 +23,7 @@ defaults:
 
 jobs:
   windows:
-    if: ${{ !inputs.release || github.ref == 'refs/heads/main' || github.ref_type == 'tag' }}
+    if: vars.SIGN_WINDOWS != 'true' || github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 240
     steps:
@@ -66,10 +63,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: bun port/tools/windows/package-windows
         env:
-          PRERELEASE: ${{ ((github.ref_type == 'tag' && endsWith(github.ref, '-insider')) || (github.ref_type != 'tag' && inputs.prerelease)) && '1' || '' }}
+          PRERELEASE: ${{ inputs.prerelease && '1' || '' }}
       - name: packaged smoke
         if: ${{ !cancelled() }}
-        run: APP=native/target/RSCode-win32-x64/rscode.exe port/tools/linux/smoke
+        run: APP=native/target/Wanda-win32-x64/wanda.exe port/tools/linux/smoke
       - name: build Windows setups
         if: ${{ !cancelled() }}
         run: |
@@ -85,28 +82,28 @@ jobs:
         shell: pwsh
         run: |
           $flags = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!runcode'
-          $user = "$env:LOCALAPPDATA\Programs\RSCode"
-          $system = "$env:ProgramFiles\RSCode"
-          $appKey = 'Software\Microsoft\Windows\CurrentVersion\App Paths\rscode.exe'
+          $user = "$env:LOCALAPPDATA\Programs\Wanda"
+          $system = "$env:ProgramFiles\Wanda"
+          $appKey = 'Software\Microsoft\Windows\CurrentVersion\App Paths\wanda.exe'
           $machineEnv = Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
           $machinePath = { $machineEnv.GetValue('Path', $null, 'DoNotExpandEnvironmentNames') }
           $type = $machineEnv.GetValueKind('Path')
           $before = & $machinePath
           function Install-Setup($scope, $directory = '') {
-            $setup = Get-Item "native/target/RSCode$($scope)Setup-x64-*.exe"
+            $setup = Get-Item "native/target/Wanda$($scope)Setup-x64-*.exe"
             $options = if ($directory) { $flags + ('/DIR="{0}"' -f $directory) } else { $flags }
             (Start-Process $setup.FullName -ArgumentList $options -PassThru -Wait).ExitCode
           }
           function Remove-Setup($directory) {
             if ((Start-Process "$directory\unins000.exe" -ArgumentList $flags[0..2] -PassThru -Wait).ExitCode -or
-                (Test-Path "$directory\rscode.exe")) { throw "Uninstall failed in $directory" }
+                (Test-Path "$directory\wanda.exe")) { throw "Uninstall failed in $directory" }
           }
           # Inno's exit code 7 means PrepareToInstall rejected the destination, before copying files.
           if (Install-Setup User) { throw 'User setup failed' }
           if ((Install-Setup System $user) -ne 7) { throw 'System setup did not reject the user installation folder' }
           if (Install-Setup System) { throw 'System setup failed' }
           $installed = & $machinePath
-          if ((Get-Item "HKLM:\$appKey").GetValue('') -ne "$system\rscode.exe" -or
+          if ((Get-Item "HKLM:\$appKey").GetValue('') -ne "$system\wanda.exe" -or
               ($installed -split ';') -notcontains "$system\bin" -or
               $machineEnv.GetValueKind('Path') -ne $type) { throw 'Missing system registration or PATH type changed' }
           Remove-Setup $user
@@ -114,85 +111,86 @@ jobs:
           if (Install-Setup User) { throw 'User setup failed beside SystemSetup' }
           Remove-Setup $system
           if ((& $machinePath) -cne $before -or $machineEnv.GetValueKind('Path') -ne $type -or (Test-Path "HKLM:\$appKey") -or
-              (Get-Item "HKCU:\$appKey").GetValue('') -ne "$user\rscode.exe") { throw 'System uninstall changed the original PATH or user registration' }
+              (Get-Item "HKCU:\$appKey").GetValue('') -ne "$user\wanda.exe") { throw 'System uninstall changed the original PATH or user registration' }
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
-          $version = rscode --version
-          if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'rscode --version failed' }
+          $version = wanda --version
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'wanda --version failed' }
           Remove-Setup $user
-          if ([Environment]::GetEnvironmentVariable('Path', 'User') -like '*RSCode\bin*') { throw 'the uninstall left the user PATH entry' }
-      # updateService.win32.ts on the runner: the same build one release lower, installed and reading a local feed
-      # that names the setup above, checks, downloads, restarts to update and comes back as the setup's release.
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -like '*Wanda\bin*') { throw 'the uninstall left the user PATH entry' }
+      # updateService.win32.ts on the runner: the same build at a lower version, installed and reading a local feed
+      # that names the setup above, checks, downloads, restarts to update and comes back at the setup's version.
       - name: update the user setup in place
         if: ${{ !cancelled() }}
         timeout-minutes: 25
         shell: pwsh
         run: |
           $arch = 'x64'
-          $release = (Get-Content port/product.json | ConvertFrom-Json).release
-          $env:OUT = "$env:RUNNER_TEMP\update-base"; $env:RELEASE = $release - 1; $env:UPDATE_URL = 'http://127.0.0.1:47321'
+          $version = (Get-Content native/target/Wanda-win32-x64/resources/app/product.json -Raw | ConvertFrom-Json).version
+          $base = $version -replace '^[\d.]+', '0.0.1'
+          $env:OUT = "$env:RUNNER_TEMP\update-base"; $env:VERSION = $base; $env:UPDATE_URL = 'http://127.0.0.1:47321'
           bun port/tools/windows/user-setup
-          if ($LASTEXITCODE) { throw 'the lower release setup failed' }
-          Remove-Item Env:OUT, Env:RELEASE, Env:UPDATE_URL
+          if ($LASTEXITCODE) { throw 'the lower version setup failed' }
+          Remove-Item Env:OUT, Env:VERSION, Env:UPDATE_URL
           $feed = "$env:RUNNER_TEMP\update-feed"
           New-Item -ItemType Directory -Force "$feed\latest\download", "$feed\download\pre-release" | Out-Null
-          Copy-Item (Get-Item native/target/RSCodeUserSetup-$arch-*.exe).FullName "$feed\setup.exe"
+          Copy-Item (Get-Item native/target/WandaUserSetup-$arch-*.exe).FullName "$feed\setup.exe"
           $entry = Get-Content "native/target/win32-$arch-user-prerelease.json" | ConvertFrom-Json
           $entry.url = 'http://127.0.0.1:47321/setup.exe'
           $entry | ConvertTo-Json | Set-Content "$feed\latest\download\win32-$arch-user.json"
           $entry | ConvertTo-Json | Set-Content "$feed\download\pre-release\win32-$arch-user-prerelease.json"
           $server = Start-Process bun -ArgumentList 'port/tools/release/update-feed', $feed, '47321' -PassThru -NoNewWindow
-          $lower = Get-Item "$env:RUNNER_TEMP\update-base\RSCodeUserSetup-$arch-*.exe"
+          $lower = Get-Item "$env:RUNNER_TEMP\update-base\WandaUserSetup-$arch-*.exe"
           $setup = Start-Process $lower.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!runcode' -PassThru
-          if (-not $setup.WaitForExit(300000)) { throw 'the lower release setup did not finish in 5 minutes' }
-          $app = "$env:LOCALAPPDATA\Programs\RSCode"
-          $installed = { try { (Get-Content "$app\resources\app\product.json" -Raw | ConvertFrom-Json).release } catch { $null } }
-          if ((& $installed) -ne $release - 1) { throw "installed release $(& $installed), not $($release - 1)" }
-          Write-Host "installed release $(& $installed), starting the update"
+          if (-not $setup.WaitForExit(300000)) { throw 'the lower version setup did not finish in 5 minutes' }
+          $app = "$env:LOCALAPPDATA\Programs\Wanda"
+          $installed = { try { (Get-Content "$app\resources\app\product.json" -Raw | ConvertFrom-Json).version } catch { $null } }
+          if ((& $installed) -ne $base) { throw "installed version $(& $installed), not $base" }
+          Write-Host "installed version $(& $installed), starting the update"
           $tests = "$PWD\port\fixtures\extensions\update-tests"
           $log = "$env:RUNNER_TEMP\update.log"
-          $run = Start-Process "$app\rscode.exe" -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList `
+          $run = Start-Process "$app\wanda.exe" -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList `
             '--user-data-dir', "$env:RUNNER_TEMP\update-data", '--skip-welcome', "--extensionDevelopmentPath=`"$tests`"", "--extensionTestsPath=`"$tests\tests`""
           $exited = $run.WaitForExit(300000)
           Get-Content $log, "$log.err" | Select-String '\[update\]|error' | Select-Object -Last 40
-          # The setup's `runcode` task starts the new release once installed: its window is the update's end.
+          # The setup's `runcode` task starts the new version once installed: its window is the update's end.
           $relaunched = $null
           for ($i = 0; $exited -and $i -lt 300 -and -not $relaunched; $i++) {
             Start-Sleep 1
-            $relaunched = Get-Process rscode -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\*" }
+            $relaunched = Get-Process wanda -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\*" }
           }
           Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt' | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 15
-          Write-Host "relaunched: $($relaunched.Path), installed release $(& $installed)"
+          Write-Host "relaunched: $($relaunched.Path), installed version $(& $installed)"
           Get-Process | Where-Object { $_.Path -like "$app\*" } | Stop-Process -Force
           Stop-Process $server
           if (-not $exited) { throw 'the app did not restart to update in 5 minutes' }
-          if (-not $relaunched) { throw 'the setup did not start the new release in 5 minutes' }
-          if ((& $installed) -ne $release) { throw "the update left release $(& $installed), not $release" }
+          if (-not $relaunched) { throw 'the setup did not start the new version in 5 minutes' }
+          if ((& $installed) -ne $version) { throw "the update left version $(& $installed), not $version" }
           $uninstall = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
           if (-not $uninstall.WaitForExit(300000)) { throw 'the uninstall did not finish in 5 minutes' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: success() && (inputs.release || github.ref_type == 'tag')
+        if: success() && vars.SIGN_WINDOWS == 'true'
         with:
           name: unsigned-win32-x64
           retention-days: 1
           compression-level: 0
           path: |
-            native/target/RSCode-*-win32-x64.zip
+            native/target/Wanda-*-win32-x64.zip
             upstream/build/win32/i18n/messages.en.isl
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && !inputs.release && github.ref_type != 'tag' }}
+        if: ${{ !cancelled() && vars.SIGN_WINDOWS != 'true' }}
         with:
           name: win32-x64
           path: |
-            native/target/RSCode-*-win32-x64.zip
-            native/target/RSCodeUserSetup-x64-*.exe
-            native/target/RSCodeSystemSetup-x64-*.exe
+            native/target/Wanda-*-win32-x64.zip
+            native/target/WandaUserSetup-x64-*.exe
+            native/target/WandaSystemSetup-x64-*.exe
             native/target/win32-x64*.json
           if-no-files-found: error
 
   sign:
     needs: windows
-    if: github.ref_type == 'tag' || (inputs.release && github.ref == 'refs/heads/main')
+    if: vars.SIGN_WINDOWS == 'true'
     runs-on: windows-latest
     environment: windows-signing
     concurrency: windows-signing
@@ -239,47 +237,3 @@ jobs:
           path: release/x64/
           compression-level: 0
           if-no-files-found: error
-
-  publish-installer:
-    needs: [windows, sign]
-    if: ${{ !cancelled() && needs.windows.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency: windows-installer-branch
-    env:
-      GIT_LFS_SKIP_SMUDGE: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: win32-x64
-          path: ${{ runner.temp }}/windows-installer
-      - name: Push the installer to the windows-installer branch
-        run: |
-          shopt -s globstar nullglob
-          installers=("$RUNNER_TEMP"/windows-installer/**/RSCodeUserSetup-x64-*.exe)
-          if [[ ${#installers[@]} -ne 1 ]]; then
-            echo "::error::Expected exactly one x64 installer"
-            exit 1
-          fi
-
-          branch=windows-installer
-          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
-            git fetch --depth=1 origin "refs/heads/$branch"
-            git switch -c "$branch" FETCH_HEAD
-          else
-            status=$?
-            if [[ $status -ne 2 ]]; then exit "$status"; fi
-            git switch --orphan "$branch"
-          fi
-
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git lfs install --local
-          git lfs track 'RSCodeUserSetup-x64.exe'
-          cp "${installers[0]}" RSCodeUserSetup-x64.exe
-          git add .gitattributes RSCodeUserSetup-x64.exe
-          if git diff --cached --quiet; then exit 0; fi
-          git commit -m "Update Windows x64 installer from $GITHUB_SHA"
-          git push origin "HEAD:refs/heads/$branch"

@@ -1825,3 +1825,15 @@ Decision (Artur, 2026-12-24): RSCode has the command of the extension codezombie
 - A `.gitignore` that is a symbolic link gets an error, where the extension writes through it: Git does not read such a file, and a link in a cloned repository can lead out of the workspace folder.
 - Trap: some templates are symbolic links in the archive (Clojure, Fortran and Octave). `exthost/src/targz.rs::Package::files` gives them the contents of their target.
 - Check: `port/tools/checks/cargo-test -p app add_gitignore`.
+
+## Wanda versions and releases
+
+- Wanda has a version of its own, from `0.1.0` (the owner's decision). RSCode's fourth number after VS Code's version said which build of a VS Code version it was; Wanda's releases follow its own features. This replaces the version and publishing rules of "Update feed" for Wanda. `version` in `port/product.json` is the one source: the display version, the bundle's version, the package names, the tag and the feed's `productVersion` come from it. A feed entry without `release` counts as release 0, so the update comparison is unchanged.
+- Extensions still see VS Code's version (`crate::VERSION`), because `engines.vscode` is checked against it. `port/tools/build/build-exthost` leaves Wanda's `version` out of the extension host's product. About shows both.
+- `rscodeRelease` in `port/product.json` is the RSCode release Wanda is based on, for extensions with `engines.rscode` (`native/crates/exthost/src/stores/static_registry.rs::product_version`). Set it to RSCode's `release` after merging a newer RSCode.
+- release-please chooses the version from the commits. Its release pull request is the point where a person decides to release. semantic-release publishes on each push and changesets asks for a file per change; neither suits an app whose release waits for a signing approval.
+- A release has macOS, Linux and Windows packages, unsigned for now (the owner's decision): the builds come first and signing follows, switched on per platform by the repository variables `SIGN_MACOS` and `SIGN_WINDOWS`. An unsigned macOS app has no update feed, because it could never apply one.
+- The Windows setups have application ids (`AppId` in `port/tools/windows/code.iss`) of their own: with RSCode's, Inno Setup takes Wanda for an update of an installed RSCode. They never change after the first release, for the same reason.
+- One workflow run versions, builds and publishes, because a tag or release made with `GITHUB_TOKEN` starts no other workflow and a personal token would be one more secret. The release is a draft until every file is on it, because installed apps read `releases/latest`.
+- `bootstrap-sha` in `release-please-config.json` keeps RSCode's history out of the first changelog. Merge RSCode as one squashed `chore:` commit: a merge that brings its commits in puts its `feat:` and `fix:` lines in Wanda's changelog and version.
+- The updater accepts only the installed app's Team ID and bundle identifier (`native/crates/app/src/update/install.rs::verify_signature`). A release signed by another team, a company account after a personal one included, reaches users only as a manual download.

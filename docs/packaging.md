@@ -51,7 +51,7 @@ All of it is in `port/tools/macos/package-app`, in this order. The order is the 
 3. Sign the bundle, with the same entitlements.
 4. With `NOTARIZE=1`: zip, `notarytool submit --wait`, `stapler staple`.
 5. `codesign --verify --deep --strict`. Only when it passes: make the update zip and write the feed entries. The zip is made with `ditto --norsrc --noextattr`: without them it holds `._` files, other unzippers write them into the bundle, and the seal breaks ("RSCode is damaged"). The script fails when the zip holds one.
-6. `spctl -a`, as the exit code. Where Gatekeeper assessments are disabled it accepts any bundle, so the script reports "not assessed" and exits 3 instead of a pass.
+6. `spctl -a`, as the exit code. Where Gatekeeper assessments are disabled it accepts any bundle, so the script reports "not assessed" and exits 3 instead of a pass. An ad-hoc build ends before this step: Gatekeeper refuses every ad-hoc signature.
 
 What it needs, by name. No private key and no password is in the repository; `port/notes.md`, "Signing", names the identity and its Team ID:
 
@@ -61,7 +61,12 @@ What it needs, by name. No private key and no password is in the repository; `po
 | `vsrustium-notary` | A `notarytool` keychain profile on the build machine, stored once with `xcrun notarytool store-credentials`. It holds the Apple ID, the team and an app-specific password. |
 | `FOREIGN_IDENTITY` | Environment variable of `port/tools/release/update-check` only: a second signing identity, for the update that must be refused. |
 
-The macOS Release workflow in `.github/workflows/macos.yml` runs on a version tag or manually on `main` (select `prerelease` for Insiders). Review the commit before approving `macos-signing`. The two builds stage the apps without credentials. A fresh runner uses `port/tools/macos/macos-sign` to import one Developer ID Application identity into a temporary keychain, sign both bundles and submit them to Apple. The `darwin-arm64` and `darwin-x64` artifacts contain the signed update ZIPs and their feeds. The disk image jobs package the signed apps for manual installation and upload `darwin-arm64-dmg` and `darwin-x64-dmg`. Publish both DMGs alongside the ZIPs after the workflow succeeds and include their SHA-256 digests in the release notes.
+`.github/workflows/release.yml` calls `.github/workflows/macos.yml` for each release, and a manual run publishes nothing (select `prerelease` for Insiders). The repository variable `SIGN_MACOS` decides what it makes:
+
+- Unset, the state today: each `build` job makes an ad-hoc signed app and uploads its ZIP and DMG as `darwin-arm64` and `darwin-x64`. macOS blocks the first start of a downloaded copy until the user allows it in System Settings, Privacy & Security. The package has an empty `updateUrl` and no feed, because an ad-hoc signed app cannot apply an update. Whoever installs one installs the first signed release by hand.
+- `true`: the workflow runs on `main` only. Review the commit before approving `macos-signing`. The two builds stage the apps without credentials. A fresh runner uses `port/tools/macos/macos-sign` to import one Developer ID Application identity into a temporary keychain, sign both bundles and submit them to Apple. The `darwin-arm64` and `darwin-x64` artifacts contain the signed update ZIPs and their feeds. The disk image jobs package the signed apps for manual installation and upload `darwin-arm64-dmg` and `darwin-x64-dmg`. The release workflow publishes all of it. Set the variable after the environment and its secrets exist.
+
+A Developer ID Application certificate needs a paid Apple Developer Program membership; an individual one is enough. The free account's Apple Development certificate can be neither notarized nor used here. Create the `macos-signing` environment in the repository settings with at least one required reviewer and only `main` allowed to deploy before you add the secrets.
 
 To provision or rotate the environment, export the Developer ID Application certificate with its private key from Keychain Access as a password-protected PKCS#12 file outside the checkout. Run `port/tools/macos/macos-signing-secrets /path/to/DeveloperID.p12` from an interactive terminal with GitHub CLI access to the repository. It prompts for the export password, Apple Account email and an app-specific password, reads the team from the certificate and replaces the environment secrets `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD`. Use the same team as the installed app so existing releases can update.
 
@@ -77,13 +82,15 @@ Set the repository variable `STORE_AUTO_SUBMIT=true` last. Before approving the 
 
 ### Windows releases
 
-For Windows, pushing a version tag such as `v1.151.0.2` or `v1.151.0.2-insider` starts the release build in `.github/workflows/windows.yml`. To stage packages before tagging, run Windows on `main` with `release` selected and choose `prerelease` for Insiders. A tag determines the channel and must match the packaged version. Ordinary branch checks stay unsigned. Publishing a GitHub Release remains manual.
+`.github/workflows/release.yml` calls `.github/workflows/windows.yml` for each release, and a manual run publishes nothing (select `prerelease` for Insiders). It builds x64 only. The repository variable `SIGN_WINDOWS` decides whether the packages are signed. Unset, the state today, they are not, and SmartScreen warns whoever starts a downloaded setup. The user setup still updates itself: `app/src/update/install.rs` checks the download's SHA-256 against the feed and no signature.
+
+With `SIGN_WINDOWS` set to `true` the workflow runs on `main` only and the `sign` job signs with a Certum certificate. The certificate fingerprint in `port/tools/windows/sign.ps1` is still RSCode's: replace it with Wanda's before setting the variable.
 
 Review the commit before approving the `windows-signing` environment. Only the two signing steps read its `CERTUM_EMAIL` and `CERTUM_OTP` secrets. Rotate any exposed TOTP seed with Certum before approving. The `sign` job uses the pinned ssign archive, checks the timestamp and Authenticode trust, and matches the SHA-256 certificate fingerprint in `port/tools/windows/sign.ps1`. Update the fingerprint when renewing the certificate. Publish only the final `win32-x64` artifact from a successful signing job. The one-day `unsigned-win32-x64` artifact is an intermediate input.
 
 The x64 artifact contains both the current-user and all-users installers, signed as one batch. Verify both signatures before uploading them and omit the SystemSetup row if the signed asset is not published. To update a system installation, download the newer SystemSetup and run it as an administrator; the in-place user updater is unchanged. ARM64 SystemSetup has no signing lane.
 
-After a successful Windows x64 run, GitHub Actions commits the installer to the `windows-installer` branch as `RSCodeUserSetup-x64.exe` using Git LFS. The branch gets the signed installer when signing runs and the unsigned installer for ordinary manual runs. The Microsoft Store workflow still requires archives for both architectures, so publishing a stable release to the Store requires a separately built arm64 archive.
+The Microsoft Store workflow requires archives for both architectures and RSCode's four-part version, so it does not work for Wanda yet.
 
 **Trap:** the login keychain stays locked in an ssh session, so codesign with a Developer ID fails there with `errSecInternalComponent`. `inGuiSession` in `port/tools/macos/package-app` writes the commands to a `.command` file that Terminal opens in the GUI session and waits for its exit code. A build machine with no user logged in at the screen cannot sign with a Developer ID.
 
@@ -117,27 +124,37 @@ The helper is the app's own executable: `app/src/main.rs` hands `app/src/update/
 
 ## Flatpak and Snap previews
 
-After `port/tools/linux/package-linux`, run `port/tools/linux/store-packages native/target/RSCode-linux-x64` on x64 or replace `x64` with `arm64` on arm64. Install `snapd` and `flatpak` on the builder. The script stages one private copy, removes `updateUrl` from its product metadata and writes `.snap` and `.flatpak` beside the archive. Insiders uses the Flatpak beta branch and Snap grade devel. The archive keeps its feed.
+After `port/tools/linux/package-linux`, run `port/tools/linux/store-packages native/target/Wanda-linux-x64` on x64 or replace `x64` with `arm64` on arm64. Install `snapd` and `flatpak` on the builder. The script stages one private copy, removes `updateUrl` from its product metadata and writes `.snap` and `.flatpak` beside the archive. Insiders uses the Flatpak beta branch and Snap grade devel. The archive keeps its feed.
 
 Only install local files from a trusted build. Neither package has a store listing or automatic updates yet. To upgrade, install the newer file. The Snap has classic access, and the Flatpak can read and write host projects and request host commands.
 
-- Flatpak uses GNOME SDK 50 for WebKitGTK 4.1 and development tools. Install with `flatpak install --user ./RSCode-<version>-linux-x64.flatpak`, then run `flatpak run io.github.rokartur.rscode`. Run `flatpak-spawn --host bash` in the integrated terminal for the host shell.
-- Snap uses the same host libraries as the Linux archive. Install with `sudo snap install --classic --dangerous ./RSCode-<version>-linux-x64.snap`, then run `snap run rscode`. The local file lacks a store signature, which is why snapd requires `--dangerous`.
+- Flatpak uses GNOME SDK 50 for WebKitGTK 4.1 and development tools. Install with `flatpak install --user ./Wanda-<version>-linux-x64.flatpak`, then run `flatpak run io.github.katungi.wanda`. Run `flatpak-spawn --host bash` in the integrated terminal for the host shell.
+- Snap uses the same host libraries as the Linux archive. Install with `sudo snap install --classic --dangerous ./Wanda-<version>-linux-x64.snap`, then run `snap run wanda`. The local file lacks a store signature, which is why snapd requires `--dangerous`.
 
 For store distribution, register the Snap name and obtain classic approval before uploading. Flathub needs its own reviewed manifest with pinned release sources for both architectures and AppStream metadata. The Linux workflow publishes neither package to a store.
 
 ## What a release needs
 
-A release is made by hand; `port/notes.md` has the steps ("Update feed", "Publishing a release"). What must be true:
+`port/product.json` `version` is Wanda's version, a semantic version of its own; `port/notes.md`, "Wanda versions and releases", has the reasons. [release-please](https://github.com/googleapis/release-please) writes it, so nobody edits it by hand.
 
-- `release` in `port/product.json` is bumped, and `port/tools/build/build-exthost` ran after that.
+1. Commits on `main` follow [Conventional Commits](https://www.conventionalcommits.org). `fix:` raises the patch number and `feat:` the minor one. A breaking change (`feat!:`) raises the minor one before 1.0.0 and the major one after. `chore:`, `ci:`, `docs:` and commits without a prefix release nothing.
+2. `.github/workflows/release.yml` keeps one release pull request open with the next version in `port/product.json` and the entries in `CHANGELOG.md`. Its rules are in `release-please-config.json`, and the last released version is in `.release-please-manifest.json`.
+3. Merging that pull request tags the commit and creates a draft release. The same run builds the macOS, Linux and Windows packages. With `SIGN_MACOS` or `SIGN_WINDOWS` set it waits for the approval of `macos-signing` or `windows-signing`.
+4. Once every platform is built, the run checks that each package is there, uploads them and their feed entries to the draft and publishes it as the latest release: macOS ZIP and DMG, Linux `.tar.gz`, AppImage with its `.zsync`, `.deb`, `.rpm` and `.pacman`, and the Windows ZIP and both setups. One failed platform publishes nothing. Then it replaces the entries on the `pre-release` release, which the pre-release channel reads.
+
+When a job fails, re-run the failed jobs of that run: the draft stays unpublished and installed apps see nothing. A new push does not resume it, because the release already exists.
+
+The repository setting "Allow GitHub Actions to create and approve pull requests" must be on, or step 2 fails. GitHub starts no workflow for a pull request that `GITHUB_TOKEN` opened, so CI does not run on the release pull request by itself.
+
+What must be true of a package built by hand:
+
 - One run of `port/tools/macos/package-app` per arch, with `IDENTITY` and `NOTARIZE=1`, on a machine with a GUI session. `PRERELEASE=1` makes an Insiders build; `TAG` must be the tag the files are uploaded to, because the feed entry's URL names it.
 - A stable release writes both feed entries, a pre-release only the pre-release one (`port/tools/package/app-files.ts::writeFeedEntries`). Both channels read fixed URLs, so an entry uploaded to the wrong release is an update nobody sees.
-- The tag picks the channel: a version or tag ending in `-insider` (`v1.148.0.1-insider`) is published as a GitHub pre-release, one without it (`v1.148.0.1`) as GitHub's latest release.
-- The release notes carry the `port/tools/perf/bench` table of this build against VS Code, Zed, Winc and Wu, with the commit, the date and the machine load; the README links to the latest release's notes for them.
-- `.github/workflows/linux.yml` builds the Linux packages (`.tar.gz`, AppImage, `.AppImage.zsync`, `.deb`, `.rpm`, `.pacman`, `.flatpak`, `.snap`) as artifacts. The `appimage-x64` and `appimage-arm64` jobs use Ubuntu 22.04 and `LINUX_FORMAT=appimage` for the bundled build. The `linux-x64` and `linux-arm64` jobs keep Ubuntu 24.04 for the other formats. Local builds without `LINUX_FORMAT` still use system libraries. Upload each AppImage and its matching `.zsync` to the same GitHub release without renaming either file. Publishing a release starts `.github/workflows/update-flake.yml` and `.github/workflows/update-issue-release-options.yml`, which commit to the default branch.
+- `.github/workflows/linux.yml` also builds the Snap and Flatpak previews, as the artifacts `preview-x64` and `preview-arm64`. No release publishes them.
 
 ### Release notes
+
+A Wanda release takes its notes from `CHANGELOG.md`. The rest of this section is RSCode's process for notes written by hand.
 
 Use [1.151.0.3](https://github.com/rokartur/rscode/releases/tag/v1.151.0.3) as the example. Copy [the release template](../.github/RELEASE_TEMPLATE.md) to a local draft.
 
@@ -161,13 +178,14 @@ Review the generated Markdown and [versioned SVG](../port/results/releases/v1.15
 - `port/tools/linux/test-appimage <image>` checks the first window without arguments after resizing it on an 800×600 X11 desktop, then runs the editor and webview messaging tests in an offline Ubuntu 22.04 container without WebKitGTK. Run it on the target architecture.
 - `port/tools/build/linux-build 'bun test port/tools/linux/appimage.test.ts'` builds small stable and Insiders images with the pinned runtime from GitHub. It reads the embedded update information, extracts the desktop entry without FUSE and checks the zsync filename, URL and checksum.
 - `port/tools/checks/cargo-test -p app update::` runs the feed, state and install tests; `a_failed_move_in_puts_the_installed_app_back` is the one for the swap.
-- `port/tools/infra/studio 'port/tools/macos/package-app'` makes an ad-hoc signed package. Its exit code is `codesign --verify`'s, else `spctl -a`'s: 3 with a good signature on the Studio, where Gatekeeper assessments are disabled, so read the `codesign --verify ok` line.
+- `port/tools/infra/studio 'port/tools/macos/package-app'` makes an ad-hoc signed package. Its exit code is `codesign --verify`'s.
 - `port/tools/infra/studio --lane 'port/tools/checks/app-smoke'` starts that package from outside the checkout.
 - `port/tools/release/update-check` is the end to end check: it packages an old build, a new one, a pre-release and a foreign-signed one, serves them with `port/tools/release/update-feed`, and runs each update and each refusal. Its header has the two commands; it needs `IDENTITY` and `FOREIGN_IDENTITY`.
 - `bun test port/tools/linux/store-packages.test.ts` checks both channels on Linux with snapd, squashfs-tools, flatpak and ostree. In containers without user namespaces, `FLATPAK_UNSANDBOXED_ICON_CHECK=1` runs the icon validator directly for the repository icon.
 - `bun test port/tools/linux/pacman.test.ts` after a change to `port/tools/linux/pacman` or `port/tools/linux/system-files.ts` (it checks `.PKGINFO`, layout, permissions and, when `pacman` is installed, `pacman -Qpi` and `pacman -Qpl`).
 - `bun test port/tools/linux/rpm.test.ts` after a change to `port/tools/linux/rpm`, `port/tools/linux/system-files.ts` or `port/tools/linux/code.spec.template` (it skips where `rpmbuild` is missing, macOS); then install the package with `dnf install` on a clean Fedora (`port/notes.md` milestone 23, "RPM package").
-- `bun test port/tools/linux/deb.test.ts` after a change to `port/tools/linux/deb` or its templates (it skips where `dpkg-deb` is missing, macOS); then install the package on a clean Ubuntu 24.04 and Debian 13 and run `port/tools/linux/smoke` with `APP=/usr/share/rscode/rscode` (`port/notes.md` milestone 23, "Debian package").
+- `bun test port/tools/linux/deb.test.ts` after a change to `port/tools/linux/deb` or its templates (it skips where `dpkg-deb` is missing, macOS); then install the package on a clean Ubuntu 24.04 and Debian 13 and run `port/tools/linux/smoke` with `APP=/usr/share/wanda/wanda` (`port/notes.md` milestone 23, "Debian package").
+- `bun test port/tools/package/app-files.test.ts` after a change to the version format, and a manual run of the platform's workflow after a change to its jobs.
 - `port/tools/ci/check-licenses` after a new crate, `port/tools/privacy/telemetry-source-check` after a change to what ships.
 
 ## Installer artwork and repository preview

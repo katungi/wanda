@@ -140,11 +140,12 @@ fn version(text: &str) -> Option<[u64; 4]> {
     parts.next().is_none().then_some(numbers)
 }
 
+/// `engines.rscode` names an RSCode build, so a VS Code version takes the RSCode release Wanda is based on.
 fn product_version(text: &str) -> Option<[u64; 4]> {
     let text = text.strip_suffix("-insider").unwrap_or(text);
     if text.matches('.').count() == 2 {
         static RELEASE: OnceLock<Option<u64>> = OnceLock::new();
-        let release = (*RELEASE.get_or_init(|| serde_json::from_str::<Value>(include_str!("../../../../../port/product.json")).ok()?["release"].as_u64()))?;
+        let release = (*RELEASE.get_or_init(|| serde_json::from_str::<Value>(include_str!("../../../../../port/product.json")).ok()?["rscodeRelease"].as_u64()))?;
         version(&format!("{text}.{release}"))
     } else {
         version(text)

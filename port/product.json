@@ -7,9 +7,11 @@
 	"linuxDesktopName": "com.katungi.wanda",
 	"linuxIconName": "wanda",
 	"urlProtocol": "wanda",
-	"updateUrl": "",
-	"downloadUrl": "",
-	"release": 6,
+	"updateUrl": "https://github.com/katungi/wanda/releases",
+	"downloadUrl": "https://github.com/katungi/wanda/releases/latest",
+	"releaseNotesUrl": "https://github.com/katungi/wanda/releases",
+	"version": "0.1.0",
+	"rscodeRelease": 6,
 	"extensionEnabledApiProposals": {
 		"mrleemurray.theme-2026": [
 			"css"
