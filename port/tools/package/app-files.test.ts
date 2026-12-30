@@ -3,7 +3,13 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { copyHoisted, rebuildNativeModule, writeDistEntry } from './app-files.ts';
+import { copyHoisted, displayVersion, rebuildNativeModule, writeDistEntry } from './app-files.ts';
+
+test('the display version adds a release only when the product has one', () => {
+	expect(displayVersion({ version: '0.1.0' })).toBe('0.1.0');
+	expect(displayVersion({ version: '0.1.0-insider' })).toBe('0.1.0-insider');
+	expect(displayVersion({ version: '1.151.0-insider', release: 6 })).toBe('1.151.0.6-insider');
+});
 
 // A pnpm store: each package in .pnpm/<name>@<version>/node_modules/<name>, its dependencies linked beside it.
 function pnpmPackage(store: string, name: string, version: string, dependencies: Record<string, string>) {

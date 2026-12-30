@@ -34,7 +34,7 @@ fn main() {
             embed_info_plist();
             render_app_icons();
         }
-        "windows" => embed_windows_resources(&vscode),
+        "windows" => embed_windows_resources(),
         _ => {}
     }
 }
@@ -42,15 +42,13 @@ fn main() {
 /// The executable's icon and version resource (resources/win32/code.ico and the VERSIONINFO electron.rc fills):
 /// Explorer, the taskbar and GPUI's window class (gpui_platform_windows `load_icon`, icon id 1) show port/AppIcon.ico,
 /// ImageMagick's 16-256 px render of port/AppIcon.png.
-fn embed_windows_resources(vscode: &Path) {
+fn embed_windows_resources() {
     let port = manifest_dir().join("../../../port");
-    let upstream_package = vscode.join("package.json");
-    for file in [port.join("AppIcon.ico"), port.join("product.json"), upstream_package.clone()] {
+    for file in [port.join("AppIcon.ico"), port.join("product.json")] {
         println!("cargo::rerun-if-changed={}", file.display());
     }
     let product: serde_json::Value = serde_json::from_slice(&std::fs::read(port.join("product.json")).unwrap()).unwrap();
-    let package: serde_json::Value = serde_json::from_slice(&std::fs::read(&upstream_package).unwrap()).unwrap();
-    let version = format!("{}.{}", package["version"].as_str().unwrap(), product["release"]);
+    let version = format!("{}.0", product["version"].as_str().unwrap());
     let name = product["nameLong"].as_str().unwrap();
     let executable = product["applicationName"].as_str().unwrap();
     let icon = port.join("AppIcon.ico").display().to_string().replace('\\', "/");

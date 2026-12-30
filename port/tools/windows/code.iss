@@ -1,15 +1,15 @@
-; RSCode's user and system installers, from upstream build/win32/code.iss.
+; Wanda's user and system installers, from upstream build/win32/code.iss.
 ; Built by port/tools/windows/user-setup for one packaged architecture.
 #if InstallTarget == "system"
   #define SetupName "SystemSetup"
   #define PathFlags "; Flags: preservestringtype"
-  #define AppId Arch == "arm64" ? "{{96309A7C-9550-4B14-A754-BD1BA9B82DC8}" : "{{CD9DBE94-3332-47DC-BB79-B1254C595EE0}"
+  #define AppId Arch == "arm64" ? "{{1C18B759-CB91-4171-AF60-85EF1F77A852}" : "{{40FAACF9-23BD-4CAB-925B-635FBD534113}"
   #define EnvKey "System\CurrentControlSet\Control\Session Manager\Environment"
   #define OwnershipKey "Software\" + NameShort + "\SystemSetup"
 #else
   #define SetupName "UserSetup"
   #define PathFlags ""
-  #define AppId Arch == "arm64" ? "{{F8F0DCDE-7FF8-4EA7-ACCD-EC89BD74389B}" : "{{E0BD6F48-F8CA-41CD-B30A-442D302CE819}"
+  #define AppId Arch == "arm64" ? "{{F6B957FA-8B51-497D-BC27-C65C09C72A24}" : "{{71FAF521-7F07-4E6F-AE5F-D4AF8FD5EA20}"
   #define EnvKey "Environment"
 #endif
 #define RegValueName NameShort
@@ -19,9 +19,9 @@ AppId={#AppId}
 AppName={#NameLong}
 AppVerName={#NameLong} {#Version}
 AppPublisher={#NameLong}
-AppPublisherURL=https://github.com/rokartur/rscode
-AppSupportURL=https://github.com/rokartur/rscode/issues
-AppUpdatesURL=https://github.com/rokartur/rscode/releases
+AppPublisherURL=https://github.com/katungi/wanda
+AppSupportURL=https://github.com/katungi/wanda/issues
+AppUpdatesURL=https://github.com/katungi/wanda/releases
 DefaultGroupName={#NameLong}
 AllowNoIcons=yes
 OutputDir={#OutputDir}
@@ -118,7 +118,7 @@ begin
   if FileSize(Manifest, Size) and (Size <= 65536) then
     if LoadStringFromFile(Manifest, Product) and
       (Pos(#10#9 + '"target": "{#InstallTarget}"', Product) > 0) then exit;
-  Result := 'Choose a separate folder. This folder already contains a different or unrecognized RSCode installation.';
+  Result := 'Choose a separate folder. This folder already contains a different or unrecognized Wanda installation.';
 end;
 
 #if InstallTarget == "system"

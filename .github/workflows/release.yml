@@ -1,0 +1,87 @@
+name: Release
+
+# release-please keeps one pull request open with the next version and CHANGELOG.md. Merging it creates a draft release,
+# which this run fills with the macOS, Linux and Windows packages and then publishes (docs/packaging.md "Releasing Wanda").
+# One run does it all: a tag or release made with GITHUB_TOKEN starts no other workflow.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.repository == 'katungi/wanda'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+      # The packages are built from this run's commit, so the tag must name the same one.
+      - name: Check the tagged commit
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          TAGGED: ${{ steps.release.outputs.sha }}
+        run: |
+          if [[ $TAGGED != "$GITHUB_SHA" ]]; then
+            echo "::error::The release is for $TAGGED, this run builds $GITHUB_SHA"
+            exit 1
+          fi
+
+  macos:
+    needs: version
+    if: needs.version.outputs.created == 'true'
+    uses: ./.github/workflows/macos.yml
+    secrets: inherit
+
+  linux:
+    needs: version
+    if: needs.version.outputs.created == 'true'
+    uses: ./.github/workflows/linux.yml
+
+  windows:
+    needs: version
+    if: needs.version.outputs.created == 'true'
+    uses: ./.github/workflows/windows.yml
+    secrets: inherit
+
+  publish:
+    needs: [version, macos, linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: '{darwin,linux,appimage,win32}-*'
+          path: release
+          merge-multiple: true
+      # Installed apps read the newest release's feed, so it is published only once every file is on it. A feed is there
+      # only for a platform whose apps can use it: none for macOS while its apps are ad-hoc signed.
+      - name: Publish the release
+        working-directory: release
+        run: |
+          shopt -s extglob
+          version=${TAG#v}
+          for file in Wanda-"$version"-{darwin-{arm64,x64}.{zip,dmg},linux-{arm64,x64}.{tar.gz,deb,rpm,pacman,AppImage,AppImage.zsync},win32-x64.zip} Wanda{User,System}Setup-x64-"$version".exe {linux-{arm64,x64},win32-x64{,-user}}{,-prerelease}.json; do
+            [[ -f $file ]] || { echo "::error::Missing $file"; exit 1; }
+          done
+          gh release upload "$TAG" !(*-prerelease.json) --clobber
+          gh release edit "$TAG" --draft=false --latest
+      # The pre-release channel reads a fixed release (app/src/update.rs `feed_url`); a stable build is newer there too.
+      - name: Update the pre-release channel
+        working-directory: release
+        run: |
+          gh release view pre-release > /dev/null 2>&1 || gh release create pre-release --prerelease --title 'Pre-release update feed' --notes 'The files the pre-release update channel reads. Download Wanda from the latest release.'
+          gh release upload pre-release ./*-prerelease.json --clobber
