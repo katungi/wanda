@@ -1,6 +1,7 @@
 'use strict';
 // An agent for the tests. Its flags name what it does wrong.
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const flags = new Set(process.argv.slice(2));
 const send = message => process.stdout.write(`${typeof message === 'string' ? message : JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 const update = (sessionId, update) => send({ method: 'session/update', params: { sessionId, update } });
@@ -21,7 +22,12 @@ const configOptions = id => Object.entries(options).map(([name, values]) => ({ i
 async function receive({ id, method, params, result, error }) {
 	const reply = result => send({ id, result });
 	switch (method) {
-		case undefined: return send({ id: receive.waiting, result: { result, error } });
+		case undefined:
+			if (id === 'question') {
+				update(receive.asking, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify(result.outcome) } });
+				return send({ id: turns.get(receive.asking), result: { stopReason: 'end_turn' } });
+			}
+			return send({ id: receive.waiting, result: { result, error } });
 		case 'initialize': return flags.has('mute') ? undefined : reply({ protocolVersion: flags.has('version2') ? 2 : 1, agentCapabilities: { sessionCapabilities: { resume: {} } } });
 		case 'session/resume':
 		case 'session/new': {
@@ -34,6 +40,18 @@ async function receive({ id, method, params, result, error }) {
 			if (!flags.has('deaf')) { send({ id: turns.get(params.sessionId), result: { stopReason: 'cancelled' } }); } return;
 		case 'session/prompt':
 			if (params.prompt[0].text === 'hang') { return turns.set(params.sessionId, id); }
+			if (params.prompt[0].text.startsWith('edit ')) {
+				const tool = { toolCallId: 'e', kind: 'edit', title: 'Edit', locations: [{ path: params.prompt[0].text.slice(5) }] }, file = tool.locations[0].path;
+				update(params.sessionId, { sessionUpdate: 'tool_call', ...tool, status: 'pending' });
+				fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('two', 'three'));
+				update(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'e', status: 'completed', content: [{ type: 'diff', path: file, oldText: 'two', newText: 'three' }] });
+				return reply({ stopReason: 'end_turn' });
+			}
+			if (params.prompt[0].text === 'ask') {
+				turns.set(params.sessionId, id);
+				receive.asking = params.sessionId;
+				return send({ id: 'question', method: 'session/request_permission', params: { sessionId: params.sessionId, toolCall: { toolCallId: 'q', title: 'Run' }, options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }] } });
+			}
 			if (flags.has('invalid')) { update(params.sessionId, { sessionUpdate: 'tool_call', toolCallId: 7 }); }
 			update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello' } });
 			return reply({ stopReason: 'end_turn' });

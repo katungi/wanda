@@ -1,0 +1,52 @@
+import { Effect, FiberSet, Layer, ManagedRuntime } from 'effect';
+import { commands, window } from 'vscode';
+import type { ExtensionContext } from 'vscode';
+import { Agents } from './agents.ts';
+import { ChatView } from './chat-view.ts';
+import { Connections } from './connections.ts';
+import { channelLogger, execute, makeRun } from './editor.ts';
+import { decodeAgentChoice, decodeAgentId, decodeSetUp } from './messages.ts';
+import { makeOnboarding } from './onboarding.ts';
+import { Processes } from './processes.ts';
+import { fieldsOf } from './protocol.ts';
+
+/** Registers all that the extension offers, until the scope closes. */
+const start = Effect.fnUntraced(function* (context: ExtensionContext) {
+	const run = yield* makeRun, promise = yield* FiberSet.makeRuntimePromise();
+	const chat = yield* ChatView.make(context, run);
+	const onboarding = yield* makeOnboarding(context, chat, run);
+	/** The caller of the command gets what the effect gives, or its error. */
+	const command = <A, E>(id: string, effect: (argument: unknown) => Effect.Effect<A, E>) => {
+		context.subscriptions.push(commands.registerCommand(id, (argument: unknown) => promise(effect(argument))));
+	};
+	command('wanda.newChat', () => execute('wanda.chat.focus').pipe(Effect.andThen(chat.newChat)));
+	command('wanda.history', () => execute('wanda.chat.focus').pipe(Effect.andThen(Effect.sync(() => { chat.post({ type: 'history' }); }))));
+	command('wanda.addToChat', () => chat.addSelection);
+	command('wanda.onboarding', () => onboarding.show);
+	command('wanda.restartAgents', () => chat.restartAgents);
+	// The editor's own onboarding (native/crates/app/src/onboarding/agents.rs) asks and chooses with these.
+	command('wanda.agents.detect', () => chat.refreshAgents);
+	command('wanda.agents.choose', choice => decodeAgentChoice(choice).pipe(Effect.flatMap(chat.choose)));
+	// It does not wait for the user to sign in.
+	command('wanda.agents.run', agent => decodeSetUp(agent).pipe(Effect.flatMap(({ id, login }) => Effect.sync(() => { run(chat.setUp(id, login ?? false)); }))));
+	command('wanda.agents.signIn', agent => decodeAgentId(agent).pipe(Effect.flatMap(({ id }) => chat.signInTo(id))));
+	command('wanda.agents.cancelSignIn', () => chat.cancelSignIn);
+	// Before all else ends, so that a chat hears why its agent did.
+	yield* Effect.addFinalizer(() => Effect.all([chat.cancelSignIn, chat.restartAgents], { concurrency: 'unbounded', discard: true }));
+});
+
+let runtime: ManagedRuntime.ManagedRuntime<never, never> | undefined;
+
+export function activate(context: ExtensionContext) {
+	const log = window.createOutputChannel('Wanda Agents');
+	context.subscriptions.push(log);
+	runtime = ManagedRuntime.make(Layer.effectDiscard(start(context)).pipe(
+		Layer.provide(Connections.layer({ version: String(fieldsOf(context.extension.packageJSON)['version']) })),
+		Layer.provide(Agents.layer({ storage: context.globalStorageUri.fsPath, extensionDir: context.extensionPath })),
+		Layer.provide(Processes.layer),
+		Layer.provide(channelLogger(log))));
+	runtime.runSync(Effect.void);
+}
+
+/** Ends every process Wanda started. The extension host waits for it before it exits. */
+export const deactivate = () => runtime?.dispose();

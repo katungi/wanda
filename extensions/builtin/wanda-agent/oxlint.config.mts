@@ -10,12 +10,14 @@ export default defineConfig({
 	rules: {
 		// Its only findings are JSON-RPC error codes (-32603), written as the specification writes them.
 		'unicorn/numeric-separators-style': 'off',
+		// It does not follow the `this` that Effect.gen and Effect.fn hand to a generator. TypeScript's noUnusedLocals does.
+		'eslint/no-unused-private-class-members': 'off',
 	},
 	overrides: [
 		{
 			files: ['**/*.js'],
 			rules: {
-				// These files are CommonJS. The rule holds for the ones that become TypeScript.
+				// The fake agents of the tests are CommonJS scripts that Node runs as they are.
 				'typescript/no-require-imports': 'off',
 				// JavaScript has no annotation to write.
 				'typescript/use-unknown-in-catch-callback-variable': 'off',

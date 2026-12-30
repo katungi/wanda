@@ -1,0 +1,129 @@
+// The whole extension, against a VS Code that only remembers what it was told (test/vscode.mjs) and the fake agent.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, assert, beforeEach, expect, it, vi } from '@effect/vitest';
+import { activate, deactivate } from '../src/extension.ts';
+import { Uri, makeContext, openPanel, seen, settings, workspace } from './vscode.mjs';
+
+const agent = 'custom:Fake';
+let folder = '';
+let context = makeContext('', '');
+
+const until = (check: () => void) => vi.waitFor(check, { timeout: 8000, interval: 10 });
+const run = (id: string, argument?: unknown) => seen.commands.get(id)?.(argument);
+/** The latest that the page heard of a type. */
+const last = (page: ReturnType<typeof openPanel>, type: string) => page.heard.findLast(message => message.type === type);
+const chatFile = (id: string) => path.join(folder, 'storage', 'chats', crypto.createHash('sha256').update(folder).digest('hex').slice(0, 16), `${id}.json`);
+
+beforeEach(() => {
+	folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wanda-extension-'));
+	workspace.workspaceFolders = [{ uri: Uri.file(folder) }];
+	settings['wanda.customAgents'] = { Fake: { command: process.execPath, args: [path.join(import.meta.dirname, 'agent.js')] } };
+	Object.assign(seen, { calls: [], errors: [], log: [], opened: [] });
+	context = makeContext(path.join(folder, 'storage'), path.dirname(import.meta.dirname));
+	void context.globalState.update('agent', agent);
+});
+afterEach(async () => {
+	await deactivate();
+	fs.rmSync(folder, { recursive: true, force: true });
+});
+
+it('a message gets its reply, and the chat opens again in the next window', async () => {
+	activate(context);
+	const page = openPanel();
+	expect(page.html).toContain('chat.js');
+	page.say({ type: 'ready' });
+	await until(() => { expect(last(page, 'state')?.options).toMatchObject([{ id: 'model' }]); });
+	page.say({ type: 'send', message: { text: 'hi', files: [], images: [] } });
+	await until(() => { expect(last(page, 'state')).toMatchObject({ running: false, title: 'hi', history: [{ title: 'hi', agentId: agent }] }); });
+	const [{ id }] = last(page, 'state')?.['history'] ?? [];
+	const saved = JSON.parse(fs.readFileSync(chatFile(id), 'utf8'));
+	expect(saved.items).toMatchObject([{ k: 'user', text: 'hi' }, { k: 'text', text: 'hello' }]);
+	await deactivate();
+
+	activate(context);
+	const next = openPanel();
+	next.say({ type: 'openThread', id });
+	await until(() => { expect(last(next, 'thread')).toMatchObject({ id, items: saved.items }); });
+	next.say({ type: 'deleteThread', id });
+	await until(() => { expect(last(next, 'state')).toMatchObject({ title: '', history: [] }); });
+	expect([fs.existsSync(chatFile(id)), seen.errors]).toEqual([false, []]);
+});
+
+it('a chat that an earlier version saved opens', async () => {
+	const items = [
+		{ k: 'user', text: 'old', files: [{ uri: 'file:///a', name: 'a' }], images: [] }, { k: 'thought', text: 'hm', mid: null, start: 1, end: 2 },
+		{ k: 'tool', id: 't', kind: 'edit', title: 'Edit', status: 'completed', diffs: [{ path: '/a', add: 1, del: 0, lines: [{ t: '@' }, { t: '+', s: 'x' }], truncated: false }], locations: [{ path: '/a', line: null }] },
+		{ k: 'plan', entries: [{ content: 'c', status: 'pending', priority: 'high' }] }, { k: 'text', text: 'done' }, { k: 'error', text: 'e', reason: 'other' },
+	];
+	fs.mkdirSync(path.dirname(chatFile('old')), { recursive: true });
+	fs.writeFileSync(chatFile('old'), JSON.stringify({ id: 'old', agentId: agent, sessionId: 's', title: 'old', updated: 1, items, changes: [['/a', { before: null, after: 'x' }]] }));
+	fs.writeFileSync(chatFile('broken'), '{');
+	activate(context);
+	const page = openPanel();
+	page.say({ type: 'openThread', id: 'broken' });
+	await until(() => { expect(seen.errors).toEqual(['This chat could not be opened.']); });
+	page.say({ type: 'openThread', id: 'old' });
+	await until(() => { expect(last(page, 'thread')).toMatchObject({ id: 'old', changes: [{ path: '/a', created: true }] }); });
+	expect(last(page, 'thread')?.items).toMatchObject(items.map(({ k }) => ({ k })));
+});
+
+it('changes can be reviewed and undone from the page', async () => {
+	const file = path.join(folder, 'edited.txt');
+	fs.writeFileSync(file, 'one\ntwo\n');
+	activate(context);
+	const page = openPanel();
+	page.say({ type: 'send', message: { text: `edit ${file}`, files: [], images: [] } });
+	await until(() => { expect(last(page, 'changes')?.changes).toMatchObject([{ path: file }]); });
+	page.say({ type: 'review' });
+	await until(() => { expect(seen.calls.at(-1)?.[0]).toBe('vscode.diff'); });
+	expect(seen.original?.provideTextDocumentContent(seen.calls.at(-1)?.[1])).toBe('one\ntwo\n');
+	await until(() => { expect(last(page, 'state')?.running).toBe(false); });
+	page.say({ type: 'undo', path: file });
+	await until(() => { expect(last(page, 'changes')?.changes).toEqual([]); });
+	expect(fs.readFileSync(file, 'utf8')).toBe('one\ntwo\n');
+});
+
+it('the page finds and opens files, and what it cannot mean is skipped', async () => {
+	fs.writeFileSync(path.join(folder, 'a.txt'), '');
+	activate(context);
+	const page = openPanel();
+	page.say({ type: 'search', query: 'main' });
+	await until(() => { expect(last(page, 'files')?.files).toMatchObject([{ path: 'src/main.rs' }, { path: 'src/domain.rs' }]); });
+	page.say({ type: 'open', href: 'a.txt:12' });
+	await until(() => { expect(seen.opened).toEqual([[path.join(folder, 'a.txt'), 11]]); });
+	page.say({ type: 'signInCode', code: 'half' });
+	await until(() => { expect(seen.errors).toEqual([expect.stringContaining('not a sign-in code')]); });
+	page.say({ type: 'nonsense' });
+	page.say({ type: 'open' });
+	await until(() => { expect(seen.log).toEqual(['Skipped a message of the chat page: nonsense', 'Skipped a message of the chat page: open']); });
+});
+
+it('the commands of the editor\'s onboarding keep their contract', async () => {
+	activate(context);
+	expect(await run('wanda.agents.detect')).toContainEqual(expect.objectContaining({ id: agent, name: 'Fake', installed: true, signIn: false }));
+	await run('wanda.agents.choose', { default: agent, selected: [agent] });
+	expect([context.globalState.get('agent'), context.globalState.get('onboarded')]).toEqual([agent, true]);
+	expect(await run('wanda.agents.signIn', { id: agent })).toEqual({ phase: 'failed' });
+	expect(await run('wanda.agents.run', { id: agent, login: false })).toBeUndefined();
+	await run('wanda.agents.cancelSignIn');
+	await expect(run('wanda.agents.signIn', {})).rejects.toThrow();
+});
+
+it('the setup page shows the agents and closes when done', async () => {
+	settings['workbench.colorTheme'] = 'Wanda Light';
+	activate(context);
+	await run('wanda.onboarding');
+	const webview = seen.panel?.webview;
+	assert(webview);
+	webview.say({ type: 'ready' });
+	await until(() => { expect(last(webview, 'agents')?.agents).toContainEqual(expect.objectContaining({ id: agent })); });
+	expect(last(webview, 'state')).toMatchObject({ agent, folder: true, look: 'light' });
+	webview.say({ type: 'look', look: 'dark' });
+	await until(() => { expect(settings['workbench.colorTheme']).toBe('Wanda Dark'); });
+	webview.say({ type: 'done' });
+	await until(() => { expect(seen.calls).toEqual([['wanda.chat.focus']]); });
+	expect([seen.panel, context.globalState.get('onboarded')]).toEqual([undefined, true]);
+});

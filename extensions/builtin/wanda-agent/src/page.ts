@@ -1,10 +1,10 @@
-'use strict';
-const crypto = require('node:crypto');
-const vscode = require('vscode');
+import crypto from 'node:crypto';
+import { Uri } from 'vscode';
+import type { Webview } from 'vscode';
 
 /** The document of a Wanda webview: media/<name>.css and `scripts`, nothing remote. */
-function page(webview, extensionUri, name, scripts) {
-	const media = file => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', file));
+export function page(webview: Webview, extensionUri: Uri, name: string, scripts: ReadonlyArray<string>) {
+	const media = (file: string) => webview.asWebviewUri(Uri.joinPath(extensionUri, 'media', file)).toString();
 	const nonce = crypto.randomBytes(16).toString('base64');
 	return `<!DOCTYPE html>
 <html lang="en">
@@ -21,5 +21,3 @@ ${scripts.map(script => `	<script nonce="${nonce}" src="${media(script)}"></scri
 </body>
 </html>`;
 }
-
-module.exports = { page };
