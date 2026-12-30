@@ -202,12 +202,12 @@ impl Onboarding {
         if let Some(index) = id.strip_prefix("part-").and_then(|index| index.parse::<usize>().ok()) {
             if let Some(wanted) = self.import.wanted.get_mut(index) {
                 *wanted = !*wanted;
-                self.sound.play(Cue::Select);
+                self.sound.switch(*wanted);
             }
             return;
         }
         let chosen = id.strip_prefix("source-").and_then(|index| index.parse::<usize>().ok()).filter(|index| self.import.editors.as_ref().is_some_and(|editors| *index < editors.len()));
-        self.sound.play(Cue::Select);
+        self.sound.switch(true);
         self.import.stage = Stage::Choosing;
         if chosen == self.import.chosen {
             return;
@@ -314,10 +314,8 @@ impl Onboarding {
         let press = self.touch(Touch::Press, &id).value(now);
         self.pressable(id, label, cx)
             .aria_selected(chosen)
-            .relative()
-            .top(px(press - 2. * hover * (1. - press)))
-            .rounded(px(14.))
-            .bg(rgba(palette.text, 0.055 + 0.05 * hover + 0.08 * chosen_soft))
+            .rounded(px(10.))
+            .bg(rgba(palette.text, 0.055 + 0.05 * hover + 0.08 * chosen_soft - 0.04 * press))
             .border_1()
             .border_color(rgba(palette.text, 0.55 * chosen_soft))
             .text_color(rgba(palette.text, lerp(0.86, 1., hover.max(chosen_soft))))

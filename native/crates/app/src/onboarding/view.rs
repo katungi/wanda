@@ -111,7 +111,7 @@ impl Onboarding {
             .role(gpui::Role::Button)
             .aria_label(label)
             .cursor_pointer()
-            .on_hover(cx.listener(move |onboarding, hover: &bool, _, cx| onboarding.send_touch(Touch::Hover, &hovered, *hover, cx)))
+            .on_hover(cx.listener(move |onboarding, hover: &bool, _, cx| onboarding.hover(&hovered, *hover, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |onboarding, _, _, cx| press(onboarding, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(move |onboarding, _, _, cx| release(onboarding, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(move |onboarding, _, _, cx| release_outside(onboarding, cx)))

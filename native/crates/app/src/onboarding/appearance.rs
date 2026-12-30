@@ -8,7 +8,6 @@ use gpui::{AnyElement, Bounds, Context, Div, Entity, FontWeight, Hsla, Pixels, R
 use serde_json::{Value, json};
 
 use super::palette::rgba;
-use super::sound::Cue;
 use super::state::Step;
 use super::timeline::{EDITOR_REVEAL_MS, STEP_EXIT_MS, editor_easing, lerp, progress, smoothstep};
 use super::view::{page, risen, text};
@@ -144,7 +143,7 @@ impl Onboarding {
     }
 
     pub(super) fn activate_look(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.sound.play(Cue::Select);
+        self.sound.switch(true);
         match id {
             "light" => self.set_scheme(Scheme::Light, cx),
             "dark" => self.set_scheme(Scheme::Dark, cx),

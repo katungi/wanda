@@ -1,5 +1,5 @@
 //! The onboarding's sounds, which `port/tools/generate/onboarding-sounds.py` writes: the score of the launch, a quiet
-//! loop under the steps, and chimes for what the user does. Heard on macOS; elsewhere the onboarding is silent.
+//! loop under the welcome, chimes for going from step to step, and dry clicks for the options in them. Heard on macOS; elsewhere the onboarding is silent.
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Cue {
@@ -7,11 +7,20 @@ pub enum Cue {
     Ambience,
     Advance,
     Back,
-    Select,
+    /// An option passed over, in one of [`TICKS`] grains.
+    Tick(usize),
+    /// An option chosen.
+    Press,
+    /// An option given up.
+    Release,
     Done,
     Reveal,
     Icon(usize),
 }
+
+const TICKS: usize = 3;
+/// Options passed over faster than this share a tick.
+const TICK_GAP: std::time::Duration = std::time::Duration::from_millis(40);
 
 /// How loud each is, from 0 to 1.
 #[cfg(all(target_os = "macos", not(test)))]
@@ -20,7 +29,9 @@ fn volume(cue: Cue) -> f32 {
         Cue::Score => 0.6,
         Cue::Ambience => 0.16,
         Cue::Advance | Cue::Back => 0.4,
-        Cue::Select => 0.32,
+        Cue::Tick(_) => 0.22,
+        Cue::Press => 0.5,
+        Cue::Release => 0.42,
         Cue::Icon(_) => 0.42,
         Cue::Done => 0.5,
         Cue::Reveal => 0.6,
@@ -36,12 +47,15 @@ fn media(cue: Cue) -> &'static [u8] {
         include_bytes!("media/icon-3.mp3"),
         include_bytes!("media/icon-4.mp3"),
     ];
+    const GRAINS: [&[u8]; TICKS] = [include_bytes!("media/tick-0.wav"), include_bytes!("media/tick-1.wav"), include_bytes!("media/tick-2.wav")];
     match cue {
         Cue::Score => include_bytes!("media/score.mp3"),
         Cue::Ambience => include_bytes!("media/ambience.mp3"),
         Cue::Advance => include_bytes!("media/advance.mp3"),
         Cue::Back => include_bytes!("media/back.mp3"),
-        Cue::Select => include_bytes!("media/select.mp3"),
+        Cue::Tick(index) => GRAINS[index % TICKS],
+        Cue::Press => include_bytes!("media/press.wav"),
+        Cue::Release => include_bytes!("media/release.wav"),
         Cue::Done => include_bytes!("media/done.mp3"),
         Cue::Reveal => include_bytes!("media/reveal.mp3"),
         Cue::Icon(index) => ICONS[index % ICONS.len()],
@@ -75,11 +89,14 @@ pub struct Sound {
     voices: Vec<Voice>,
     muted: bool,
     last_tick: Option<std::time::Instant>,
+    /// How many options were passed over, and when the last was.
+    passed: usize,
+    passed_at: Option<std::time::Instant>,
 }
 
 impl Sound {
     pub fn new(muted: bool) -> Self {
-        Self { voices: Vec::new(), muted, last_tick: None }
+        Self { voices: Vec::new(), muted, last_tick: None, passed: 0, passed_at: None }
     }
 
     pub fn is_muted(&self) -> bool {
@@ -93,6 +110,24 @@ impl Sound {
 
     pub fn play(&mut self, cue: Cue) {
         self.fade_in(cue, 0.);
+    }
+
+    /// The small tick of an option the pointer or the focus came to.
+    pub fn pass_over(&mut self) {
+        self.pass_over_at(std::time::Instant::now());
+    }
+
+    fn pass_over_at(&mut self, now: std::time::Instant) {
+        if self.passed_at.is_none_or(|at| now.duration_since(at) >= TICK_GAP) {
+            self.passed_at = Some(now);
+            self.passed += 1;
+            self.play(Cue::Tick(self.passed % TICKS));
+        }
+    }
+
+    /// The click of an option that was chosen or given up.
+    pub fn switch(&mut self, on: bool) {
+        self.play(if on { Cue::Press } else { Cue::Release });
     }
 
     /// Starts `cue` where it would be after `elapsed` milliseconds.
@@ -220,5 +255,15 @@ mod tests {
         sound.play(Cue::Icon(2));
         assert_eq!(sound.voices.len(), 1);
         assert!(sound.is_muted());
+    }
+
+    #[test]
+    fn options_passed_over_in_a_rush_share_a_tick() {
+        let mut sound = Sound::new(false);
+        let start = std::time::Instant::now();
+        for after in [0, 10, 39, 40, 60, 90] {
+            sound.pass_over_at(start + std::time::Duration::from_millis(after));
+        }
+        assert_eq!(sound.passed, 3);
     }
 }

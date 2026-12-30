@@ -33,7 +33,7 @@ use clock::Clock;
 use palette::{IconVariant, Palette};
 use sound::{Cue, Sound};
 use state::{Direction, Motion, Navigation, Step};
-use timeline::{BUTTON_HOVER_MS, BUTTON_PRESS_MS, INTRO_END, IntroConfig, LOGO_AT, PALETTE_MS, STEP_EXIT_MS, progress, smoothstep};
+use timeline::{BUTTON_HOVER_MS, BUTTON_PRESS_MS, INTRO_END, IntroConfig, LOGO_AT, PALETTE_MS, STEP_ENTER_MS, STEP_EXIT_MS, progress, smoothstep};
 
 pub use agents::RUN as RUN_AGENT;
 
@@ -100,6 +100,11 @@ enum Touch {
     Press,
     /// Selected, or open.
     Chosen,
+}
+
+/// Whether the control `id` is one of the things a step lets the user choose from.
+fn is_option(id: &str) -> bool {
+    ["icon-", "import-", "agent-", "look-"].iter().any(|group| id.starts_with(group)) && !id.starts_with("agent-default-") && !["agent-retry", "agent-sign-in"].contains(&id)
 }
 
 pub struct Onboarding {
@@ -280,6 +285,14 @@ impl Onboarding {
         cx.notify();
     }
 
+    fn hover(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+        self.send_touch(Touch::Hover, id, on, cx);
+        // An option that arrives under a resting pointer was not passed over.
+        if on && is_option(id) && self.clock.now() >= self.navigation.changed_at() + STEP_EXIT_MS + STEP_ENTER_MS {
+            self.sound.pass_over();
+        }
+    }
+
     fn is_animating(&self, now: f32) -> bool {
         now < INTRO_END
             || self.appears_at.is_some_and(|at| now - at < WINDOW_FADE_MS)
@@ -298,12 +311,7 @@ impl Onboarding {
         let now = self.clock.tick();
         self.sound.tick();
         if now >= INTRO_END && self.navigation.step() == Step::Intro && !self.has_overlay() {
-            self.navigation.intro_ended();
-            if self.request.kind == Kind::Full {
-                self.sound.fade_in(Cue::Ambience, 5000.);
-                self.import.look_for_sources(cx);
-                self.detect_agents(window, cx);
-            }
+            self.end_intro(window, cx);
         }
         if self.request.kind == Kind::IntroOnly && self.leaves_at.is_none() && now >= INTRO_END + INTRO_ONLY_REST_MS && !self.scrubber.is_open() {
             self.leave(now, cx);
@@ -317,6 +325,19 @@ impl Onboarding {
             self.complete(window, cx);
         }
         now
+    }
+
+    /// The launch became the welcome step, and what the later steps ask about is looked for.
+    fn end_intro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.navigation.step() != Step::Intro {
+            return;
+        }
+        self.navigation.intro_ended();
+        if self.request.kind == Kind::Full {
+            self.sound.fade_in(Cue::Ambience, 5000.);
+            self.import.look_for_sources(cx);
+            self.detect_agents(window, cx);
+        }
     }
 
     fn reveal_ms(&self) -> f32 {
@@ -362,8 +383,13 @@ impl Onboarding {
             (_, Direction::Forward) => Cue::Advance,
             (_, Direction::Backward) => Cue::Back,
         });
-        if step == Step::EditorReveal {
+        // The steps with options are silent but for what the user does there.
+        if step == Step::Welcome {
+            self.sound.fade_in(Cue::Ambience, 5000.);
+        } else {
             self.sound.fade_out(Cue::Ambience, 900.);
+        }
+        if step == Step::EditorReveal {
             self.store(COMPLETED_KEY, "true", cx);
         }
         cx.notify();
@@ -406,7 +432,7 @@ impl Onboarding {
                 self.sound.set_muted(muted);
                 self.store(MUTED_KEY, if muted { "true" } else { "false" }, cx);
                 if !muted {
-                    self.sound.play(Cue::Select);
+                    self.sound.switch(true);
                 }
             }
             _ => {
@@ -425,7 +451,7 @@ impl Onboarding {
     }
 
     fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.navigation.intro_ended();
+        self.end_intro(window, cx);
         if self.takes_import(window, cx) {
             return;
         }
@@ -487,7 +513,11 @@ impl Onboarding {
             None if by > 0 => 0,
             None => count - 1,
         };
-        self.focused = Some(controls[next as usize].clone());
+        let next = controls[next as usize].clone();
+        if is_option(&next) && self.focused.as_ref() != Some(&next) {
+            self.sound.pass_over();
+        }
+        self.focused = Some(next);
     }
 
     /// The arrows walk a row: the icons, which follow at once, or whatever group has the focus.

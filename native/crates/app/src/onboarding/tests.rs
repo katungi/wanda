@@ -172,3 +172,23 @@ fn the_look_is_written_as_it_is_chosen(cx: &mut TestAppContext) {
         assert_eq!(workbench.setting("window.appIcon"), json!(IconVariant::ALL[1].setting()));
     });
 }
+
+#[gpui::test]
+fn only_the_welcome_has_music_and_options_click(cx: &mut TestAppContext) {
+    let (_dir, _workbench, onboarding, cx) = onboarded(Kind::Full, false, cx);
+    at(&onboarding, INTRO_END, cx);
+    onboarding.update_in(cx, |onboarding, window, cx| {
+        assert!(onboarding.sound.is_playing(Cue::Ambience));
+        onboarding.go(Step::AgentSelection, Direction::Forward, cx);
+        assert!(!onboarding.sound.is_playing(Cue::Ambience));
+        onboarding.activate("agent-claude", window, cx);
+        assert!(onboarding.sound.is_playing(Cue::Press) && !onboarding.sound.is_playing(Cue::Release));
+        onboarding.activate("agent-claude", window, cx);
+        assert!(onboarding.sound.is_playing(Cue::Release));
+    });
+    at(&onboarding, INTRO_END + 2000., cx);
+    onboarding.update(cx, |onboarding, cx| {
+        onboarding.go(Step::Welcome, Direction::Backward, cx);
+        assert!(onboarding.sound.is_playing(Cue::Ambience));
+    });
+}
