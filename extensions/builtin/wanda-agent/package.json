@@ -15,7 +15,7 @@
 	"categories": [
 		"Other"
 	],
-	"main": "./extension.js",
+	"main": "./dist/extension.js",
 	"extensionKind": [
 		"workspace"
 	],
@@ -155,11 +155,20 @@
 		}
 	},
 	"scripts": {
-		"lint": "oxlint ."
+		"build": "bun build ./extension.js --outdir=dist --target=node --format=cjs --external=vscode",
+		"watch": "bun run build --watch",
+		"lint": "effect-tsgo --tsrs-lint oxlint --deny-warnings .",
+		"test": "vitest run"
 	},
 	"devDependencies": {
 		"@cloudflare/oxlint-config": "0.4.0",
+		"@effect/tsgo": "0.81.1",
+		"@effect/vitest": "4.2.3",
+		"@types/node": "24.19.5",
+		"@types/vscode": "1.150.0",
+		"effect": "4.2.3",
 		"oxlint": "1.100.0",
-		"tsrs": "7.1.0"
+		"tsrs": "7.1.0",
+		"vitest": "5.1.2"
 	}
 }

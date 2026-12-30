@@ -1,0 +1,25 @@
+{
+	"$schema": "./node_modules/@effect/tsgo/schema.json",
+	"compilerOptions": {
+		"target": "ES2024",
+		"lib": ["ES2024", "ESNext.Iterator"],
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"moduleDetection": "force",
+		"types": ["node", "vscode"],
+		"noEmit": true,
+		"allowJs": true,
+		"strict": true,
+		"exactOptionalPropertyTypes": true,
+		"noUncheckedIndexedAccess": true,
+		"noImplicitOverride": true,
+		"noFallthroughCasesInSwitch": true,
+		"verbatimModuleSyntax": true,
+		"isolatedModules": true,
+		"erasableSyntaxOnly": true,
+		"skipLibCheck": true,
+		// The Effect rules come from oxlint (oxlint.config.mts), so the language service does not repeat them.
+		"plugins": [{ "name": "@effect/language-service", "diagnostics": false }]
+	},
+	"include": ["*.js", "src", "test", "oxlint.config.mts", "vitest.config.mts"]
+}

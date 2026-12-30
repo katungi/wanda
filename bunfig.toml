@@ -1,0 +1,3 @@
+[test]
+# Its tests run on vitest: `bun run test` in that folder.
+pathIgnorePatterns = ["extensions/builtin/wanda-agent/**"]

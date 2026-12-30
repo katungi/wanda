@@ -1,8 +1,9 @@
 import cloudflare from '@cloudflare/oxlint-config';
+import { recommended as effect } from '@effect/tsgo/oxlint-presets';
 import { defineConfig } from 'oxlint';
 
 export default defineConfig({
-	extends: [cloudflare],
+	extends: [cloudflare, effect],
 	env: cloudflare.env,
 	// media/vendor.js is a bundle of third-party packages (cgmanifest.json).
 	ignorePatterns: [...cloudflare.ignorePatterns, 'media/vendor.js'],
@@ -28,6 +29,12 @@ export default defineConfig({
 				'unicorn/consistent-function-scoping': 'off',
 			},
 		},
-		{ files: ['test/*.test.js'], globals: { Bun: 'readonly' } },
+		{
+			files: ['test/**'],
+			rules: {
+				// @effect/vitest marks all it exports as unstable.
+				'effecttsgo/unstable-api-usage': 'off',
+			},
+		},
 	],
 });

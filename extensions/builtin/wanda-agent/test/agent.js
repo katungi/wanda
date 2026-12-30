@@ -44,4 +44,4 @@ async function receive({ id, method, params, result, error }) {
 		case 'exit': return process.exit(0);
 	}
 }
-require('node:readline').createInterface({ input: process.stdin }).on('line', line => receive(JSON.parse(line)));
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => { void receive(JSON.parse(line)); });

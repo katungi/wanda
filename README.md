@@ -78,7 +78,7 @@ native/target/release/wanda
 
 `port/tools/macos/package-app` makes `Wanda.app`. Without a Developer ID certificate the app is signed for your own computer only, and macOS warns anyone else who opens it.
 
-The chat, onboarding and agent code is plain JavaScript in [extensions/builtin/wanda-agent](extensions/builtin/wanda-agent). Changes to it need only a restart, not a build. [ARCHITECTURE.md](ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) come from RSCode and describe the rest of the editor.
+The chat, onboarding and agent code is in [extensions/builtin/wanda-agent](extensions/builtin/wanda-agent), which `build-exthost` bundles into its `dist` folder. After a change, run `bun run build` there (or keep `bun run watch` open) and restart Wanda. `bun run lint` checks the code and its types, and `bun run test` runs its tests; both need Node.js. [ARCHITECTURE.md](ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) come from RSCode and describe the rest of the editor.
 
 ## Status
 

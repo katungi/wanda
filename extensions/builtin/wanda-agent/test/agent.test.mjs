@@ -1,27 +1,28 @@
-'use strict';
 // Against real processes: a fake agent (test/agent.js) and a fake `claude` (test/claude.js) that misbehave on request.
-const { afterEach, expect, test } = require('bun:test');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { AcpClient } = require('../acp.js');
-const { Connections } = require('../connections.js');
-const { carried } = require('../preferences.js');
-const { stopsDone } = require('../processes.js');
-const { SignIn, signInLink } = require('../signin.js');
-const { Thread } = require('../thread.js');
-const { validPermission, validUpdate } = require('../validate.js');
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { afterAll, afterEach, expect, test } from 'vitest';
+import { AcpClient } from '../acp.js';
+import { Connections } from '../connections.js';
+import { carried } from '../preferences.js';
+import { stopsDone } from '../processes.js';
+import { SignIn, signInLink } from '../signin.js';
+import { Thread } from '../thread.js';
+import { validPermission, validUpdate } from '../validate.js';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wanda-agent-'));
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) { await cleanup(); } });
-process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(folder, { recursive: true, force: true }));
 
-const command = (script, ...flags) => ({ command: process.execPath, args: [path.join(__dirname, script), ...flags], env: { ...process.env }, cwd: folder });
-/** A process that ended keeps its number until Bun collects it, a moment later: `ps` tells the two apart. */
-const alive = pid => /^[^Z\s]/.test(require('node:child_process').spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim());
+const command = (script, ...flags) => ({ command: process.execPath, args: [path.join(import.meta.dirname, script), ...flags], env: { ...process.env }, cwd: folder });
+/** A process that ended keeps its number until its parent collects it, a moment later: `ps` tells the two apart. */
+const alive = pid => /^[^Z\s]/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim());
 const until = async (check, timeout = 4000) => {
-	for (const end = Date.now() + timeout; Date.now() < end; await Bun.sleep(10)) { if (await check()) { return; } }
+	for (const end = Date.now() + timeout; Date.now() < end; await sleep(10)) { if (await check()) { return; } }
 	throw new Error(`timed out: ${check}`);
 };
 
@@ -169,7 +170,7 @@ test('an agent that listens keeps running', async () => {
 	await until(() => thread.prompting);
 	thread.stop();
 	await turn;
-	await Bun.sleep(250);
+	await sleep(250);
 	expect([thread.running, connections.clients.size]).toEqual([false, 1]);
 });
 
@@ -286,7 +287,7 @@ test('only a link of the maker is offered', async () => {
 	}
 	const { it, start } = signIn(['suspicious'], { timeout: 400 });
 	const running = start();
-	await Bun.sleep(200);
+	await sleep(200);
 	expect([it.state.phase, it.link, it.submit('right-code#state')]).toEqual(['starting', undefined, false]);
 	await running;
 });

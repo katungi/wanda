@@ -81,7 +81,7 @@ class Connections {
 		});
 		this.clients.set(client, agent.id);
 		const running = this.running.get(agent.id);
-		const timeout = setTimeout(() => client.dispose(), 60_000);
+		const timeout = setTimeout(() => { void client.dispose(); }, 60_000);
 		let info;
 		try {
 			info = await client.request('initialize', { protocolVersion, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'wanda', title: 'Wanda', version: this.version } });

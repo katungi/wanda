@@ -5,6 +5,7 @@
 /native/target
 /out-exthost/
 /extensions/builtin/*/node_modules
+/extensions/builtin/wanda-agent/dist
 /node_modules
 /port/results/raw
 /result
