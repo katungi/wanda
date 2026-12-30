@@ -540,7 +540,7 @@ class Thread {
 		this.items[index].ask = options.map(({ optionId, name, kind }) => ({ id: optionId, name, kind }));
 		this.host.changed(this, 'item', index);
 		this.host.changed(this, 'state');
-		return new Promise(resolve => this.permissions.set(id, resolve));
+		return new Promise(resolve => { this.permissions.set(id, resolve); });
 	}
 
 	answer(id, optionId) {

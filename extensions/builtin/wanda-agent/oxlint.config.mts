@@ -8,7 +8,6 @@ export default defineConfig({
 	ignorePatterns: [...cloudflare.ignorePatterns, 'media/vendor.js'],
 	rules: {
 		// Not evaluated yet.
-		'no-promise-executor-return': 'off',
 		'no-undef': 'off',
 		'quality/no-array-filter-map': 'off',
 		'typescript/no-floating-promises': 'off',
