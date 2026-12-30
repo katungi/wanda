@@ -41,9 +41,9 @@ function makeWebview() {
 }
 /** Shows the chat panel. */
 export function openPanel() {
-	const view = { webview: makeWebview(), visible: true, onDidChangeVisibility: event, onDidDispose: event };
-	seen.provider.resolveWebviewView(view);
-	return view.webview;
+	const closing = [], webview = makeWebview();
+	seen.provider.resolveWebviewView({ webview, visible: true, onDidChangeVisibility: event, onDidDispose(listener) { closing.push(listener); return nothing; } });
+	return Object.assign(webview, { close() { closing.forEach(each => each()); } });
 }
 
 export const commands = {

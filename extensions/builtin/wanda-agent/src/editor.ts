@@ -5,7 +5,7 @@ import { commands, window } from 'vscode';
 import type { Memento, OutputChannel } from 'vscode';
 import { EditorError, messageOf } from './errors.ts';
 
-export const editor = <A>(call: () => Thenable<A>) => Effect.tryPromise({ try: async () => await call(), catch: cause => new EditorError({ message: messageOf(cause) }) });
+export const editor = <A>(call: () => Thenable<A>) => Effect.tryPromise({ try: async () => await call(), catch: cause => new EditorError({ message: messageOf(cause), cause }) });
 export const execute = (command: string, ...args: ReadonlyArray<unknown>) => editor(() => commands.executeCommand(command, ...args));
 
 /** Does not wait until the user closes it. */

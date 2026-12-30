@@ -4,22 +4,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, expect, it } from '@effect/vitest';
-import { Context, Effect, Exit, Fiber, Layer, Logger, Option, Schedule, Scope } from 'effect';
+import { Cause, Context, Effect, Exit, Fiber, Layer, Logger, Option, Schedule, Scope } from 'effect';
 import { makeAcpClient } from '../src/acp.ts';
 import type { Handlers, Limits } from '../src/acp.ts';
-import { Agents } from '../src/agents.ts';
-import type { Agent } from '../src/agents.ts';
+import { Agents, listAgents } from '../src/agents.ts';
+import type { Agent, AgentInfo } from '../src/agents.ts';
+import { Changes } from '../src/changes.ts';
 import { Connections } from '../src/connections.ts';
-import { AgentClosed, AgentMissing } from '../src/errors.ts';
+import { AgentClosed, AgentMissing, EditorError } from '../src/errors.ts';
 import { decodeSavedThread, savedItems } from '../src/items.ts';
-import type { Item, Message } from '../src/items.ts';
+import type { Item, Message, SavedThread } from '../src/items.ts';
 import { carried } from '../src/preferences.ts';
 import { Processes } from '../src/processes.ts';
 import type { Launch } from '../src/processes.ts';
 import { decodePermission, decodeUpdate, fieldsOf } from '../src/protocol.ts';
 import { makeSignIn, signInLink } from '../src/signin.ts';
-import type { SignInHost } from '../src/signin.ts';
+import type { SignInHost, SigningAgent } from '../src/signin.ts';
 import { Thread } from '../src/thread.ts';
+import type { ThreadHost } from '../src/thread.ts';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wanda-agent-'));
 afterAll(() => { fs.rmSync(folder, { recursive: true, force: true }); });
@@ -44,26 +46,28 @@ type Choices = Record<string, string | undefined>;
 interface Saved { user: Choices; folder: Choices }
 
 /** Connections to a fake agent, for its chats. */
-const connect = Effect.fnUntraced(function* (flags: ReadonlyArray<string>) {
-	const agents = Layer.succeed(Agents, Agents.of({ detect: () => Effect.succeed([]), locate: () => Effect.fail(new AgentMissing({ message: 'not here' })), launch: () => Effect.succeed(command('agent.js', ...flags)) }));
+const connect = Effect.fnUntraced(function* (flags: ReadonlyArray<string>, options: Partial<ThreadHost> = {}, launch: Effect.Effect<Launch> = Effect.succeed(command('agent.js', ...flags))) {
+	const agents = Layer.succeed(Agents, Agents.of({ detect: () => Effect.succeed([]), locate: () => Effect.fail(new AgentMissing({ message: 'not here' })), launch: () => launch }));
 	const context = yield* Layer.build(Connections.layer({ version: '1' }).pipe(Layer.provide([agents, Processes.layer])));
 	const connections = Context.get(context, Connections);
 	const saved: Saved = { user: {}, folder: {} };
 	const agent: Agent = { id: 'fake', name: 'Fake', plan: '', bin: 'fake' };
 	const services = { connections, scope: yield* Effect.scope };
-	const thread = Effect.sync(() => new Thread({
+	const open = (chat: Partial<SavedThread> = {}) => Effect.sync(() => new Thread({
 		cwd: folder, stopTimeout: 150, trusted: () => true, agent: () => agent, changed: () => { /* nothing draws it */ }, save: () => Effect.void,
-		preferences: () => saved, savePreference: (_, id, value, everywhere) => Effect.sync(() => { saved[everywhere ? 'user' : 'folder'][id] = value; }),
-	}, { id: 'chat', agentId: 'fake' }, services));
-	return { connections, saved, thread };
+		preferences: () => saved, savePreference: (_, id, value, everywhere) => Effect.sync(() => { saved[everywhere ? 'user' : 'folder'][id] = value; }), ...options,
+	}, { id: 'chat', agentId: 'fake', ...chat }, services));
+	return { connections, saved, open };
 });
 /** The same with a first chat. */
-const chat = Effect.fnUntraced(function* (flags: ReadonlyArray<string>) {
-	const all = yield* connect(flags);
-	return { ...all, thread: yield* all.thread, another: all.thread };
+const chat = Effect.fnUntraced(function* (...args: Parameters<typeof connect>) {
+	const all = yield* connect(...args);
+	return { ...all, thread: yield* all.open(), another: all.open() };
 });
 const message = (text: string): Message => ({ text, files: [], images: [] });
 const textOf = (item: Item | undefined) => (item && 'text' in item ? item.text : undefined);
+/** The agent has the message `hang`, and is at it. */
+const working = (thread: Thread) => textOf(thread.items.at(-1)) === 'working';
 
 // Processes
 
@@ -145,8 +149,8 @@ it('updates and questions of the wrong shape are told apart', () => {
 it.live('closing during the start ends the process too', () => Effect.gen(function* () {
 	const { thread, connections } = yield* chat(['mute']);
 	const opened = yield* Effect.forkChild(Effect.flip(thread.ensure));
-	yield* until(() => connections.clients.size > 0);
-	const pids = [...connections.clients.keys()].map(({ pid }) => pid);
+	yield* until(() => connections.clients().length > 0);
+	const pids = connections.clients().map(({ pid }) => pid);
 	yield* connections.dispose;
 	expect(pids.map(alive)).toEqual([false]);
 	expect((yield* Fiber.join(opened)).message).toContain('closed');
@@ -165,7 +169,7 @@ it.live('a chat goes on after an update that is not valid', () => {
 it.live('an agent of another protocol version is not used', () => Effect.gen(function* () {
 	const { thread, connections } = yield* chat(['version2']);
 	expect((yield* Effect.flip(thread.ensure)).message).toContain('another version');
-	expect([connections.clients.size, thread.progress]).toEqual([0, '']);
+	expect([connections.clients().length, thread.progress]).toEqual([0, '']);
 }));
 
 it.live('what an agent edits can be undone, and a saved chat keeps it', () => Effect.gen(function* () {
@@ -174,12 +178,12 @@ it.live('what an agent edits can be undone, and a saved chat keeps it', () => Ef
 	const { thread } = yield* chat([]);
 	yield* thread.run(message(`edit ${file}`));
 	expect(fs.readFileSync(file, 'utf8')).toBe('one\nthree\n');
-	expect(thread.changeList()).toMatchObject([{ path: file, add: 1, del: 1, created: false, deleted: false }]);
+	expect(thread.changes.list(folder)).toMatchObject([{ path: file, add: 1, del: 1, created: false, deleted: false }]);
 	const saved = decodeSavedThread(JSON.stringify(thread));
-	expect(Option.map(saved, ({ items, changes }) => [savedItems({ id: 'chat', items }), changes])).toEqual(Option.some([structuredClone(thread.items), [...thread.changes]]));
-	expect(yield* thread.conflicts([file])).toEqual([]);
+	expect(Option.map(saved, ({ items, changes }) => [savedItems({ id: 'chat', items }), changes])).toEqual(Option.some([structuredClone(thread.items), thread.changes.toJSON()]));
+	expect(yield* thread.changes.conflicts([file])).toEqual([]);
 	yield* thread.undo([file]);
-	expect([fs.readFileSync(file, 'utf8'), thread.changes.size]).toEqual(['one\ntwo\n', 0]);
+	expect([fs.readFileSync(file, 'utf8'), thread.changes.paths]).toEqual(['one\ntwo\n', []]);
 }));
 
 it.live('a question waits for its answer, and Stop takes it back', () => Effect.gen(function* () {
@@ -203,7 +207,7 @@ it.live('an agent that ignores Stop is closed, and the next message starts it ag
 	const { thread, another } = yield* chat(['deaf']);
 	const other = yield* another;
 	const turns = yield* Effect.forkChild(Effect.all([thread.run(message('hang')), other.run(message('hang'))], { concurrency: 2 }));
-	yield* until(() => thread.prompting && other.prompting);
+	yield* until(() => working(thread) && working(other));
 	yield* thread.stop;
 	yield* Fiber.join(turns);
 	expect([thread.running, thread.items.at(-1)?.k, other.items.at(-1)?.k]).toEqual([false, 'note', 'error']);
@@ -215,33 +219,146 @@ it.live('an agent that ignores Stop is closed, and the next message starts it ag
 it.live.each([['ignored Stop', 'deaf'], ['answered Stop with an error', 'rude']] as const)('a message to send now goes out though the agent %s', ([, flag]) => Effect.gen(function* () {
 	const { thread } = yield* chat([flag]);
 	const turn = yield* Effect.forkChild(thread.run(message('hang')));
-	yield* until(() => thread.prompting);
+	yield* until(() => working(thread));
 	yield* thread.send(message('hi'));
 	yield* thread.sendQueued(0);
 	yield* Fiber.join(turn);
-	expect([textOf(thread.items.at(-1)), thread.sendNext, thread.running]).toEqual(['hello', false, false]);
+	expect([textOf(thread.items.at(-1)), thread.queue, thread.running]).toEqual(['hello', [], false]);
 }));
 
 it.live('an agent that listens keeps running', () => Effect.gen(function* () {
 	const { thread, connections } = yield* chat([]);
 	const turn = yield* Effect.forkChild(thread.run(message('hang')));
-	yield* until(() => thread.prompting);
+	yield* until(() => working(thread));
 	yield* thread.stop;
 	yield* Fiber.join(turn);
 	yield* Effect.sleep('250 millis');
-	expect([thread.running, connections.clients.size]).toEqual([false, 1]);
+	expect([thread.running, connections.clients().length]).toEqual([false, 1]);
 }));
 
 it.live('Stop does not wait for an agent that is still starting', () => Effect.gen(function* () {
-	const { thread } = yield* chat(['mute']);
+	const { thread, connections } = yield* chat(['mute']);
 	const turn = yield* Effect.forkChild(thread.run(message('hi')));
-	yield* until(() => thread.abandon !== undefined);
+	yield* until(() => connections.clients().length > 0);
 	yield* thread.stop;
 	yield* Fiber.join(turn);
 	expect([thread.running, thread.items.length]).toEqual([false, 1]);
 }));
 
+it.live('Stop after asking for the next message keeps it back', () => Effect.gen(function* () {
+	const { thread } = yield* chat(['deaf']);
+	const turn = yield* Effect.forkChild(thread.run(message('hang')));
+	yield* until(() => working(thread));
+	yield* thread.send(message('hi'));
+	yield* thread.sendQueued(0);
+	yield* thread.stop;
+	yield* Fiber.join(turn);
+	expect([thread.queue.length, thread.running]).toEqual([1, false]);
+	thread.unqueue(0);
+	expect(thread.queue).toEqual([]);
+}));
+
+it.live('restarting the agents during a turn is not an error, and the next message starts them again', () => Effect.gen(function* () {
+	const { thread, connections } = yield* chat([]);
+	const turn = yield* Effect.forkChild(thread.run(message('hang')));
+	yield* until(() => working(thread));
+	yield* connections.restart;
+	yield* Fiber.join(turn);
+	expect(thread.items.at(-1)).toMatchObject({ k: 'note', text: expect.stringContaining('restarted') });
+	yield* thread.run(message('hi'));
+	expect(textOf(thread.items.at(-1))).toBe('hello');
+}));
+
+it.live('restarting the agents also ends one that is still looked up', () => Effect.gen(function* () {
+	let looked = false;
+	const { thread, connections } = yield* chat([], {}, Effect.sync(() => { looked = true; }).pipe(Effect.andThen(Effect.never)));
+	const turn = yield* Effect.forkChild(thread.run(message('hi')));
+	yield* until(() => looked);
+	yield* connections.restart;
+	yield* Fiber.join(turn);
+	expect([thread.running, thread.items.at(-1)?.k]).toEqual([false, 'note']);
+}));
+
+// Sessions
+
+/** What the agent got with a method, once it did. */
+const arrived = (connections: Context.Service.Shape<typeof Connections>, method: string) => Effect.suspend(() => connections.clients()[0]?.request('arrived', { method }) ?? Effect.die('no agent'));
+
+it.live('closing a chat closes its session, also one that is still opening', () => Effect.gen(function* () {
+	const { thread, connections } = yield* chat(['slow']);
+	const opening = yield* Effect.forkChild(Effect.exit(thread.ensure));
+	yield* until(() => connections.clients().length > 0);
+	yield* arrived(connections, 'session/new');
+	yield* thread.close;
+	expect(Exit.isFailure(yield* Fiber.join(opening))).toBe(true);
+	expect(yield* arrived(connections, 'session/close')).toEqual({ sessionId: 's0' });
+	expect(connections.clients()).toHaveLength(1);
+}));
+
+it.live('an agent that never opens a session fails the turn, and the next message asks again', () => Effect.gen(function* () {
+	const { thread } = yield* chat(['ignore:session/new'], { startTimeout: 150 });
+	yield* thread.run(message('hi'));
+	expect(thread.items.at(-1)).toMatchObject({ k: 'error', text: expect.stringContaining('did not answer in time') });
+	yield* thread.run(message('hi'));
+	expect(textOf(thread.items.at(-1))).toBe('hello');
+}));
+
+it.live('a chat keeps its session when reopening it fails for now, and starts anew when the agent lost it', () => Effect.gen(function* () {
+	const saved: Partial<SavedThread> = { sessionId: 'old', items: [{ k: 'user', text: 'before', files: [], images: [] }] };
+	const later = yield* (yield* connect(['ignore:session/resume'], { startTimeout: 150 })).open(saved);
+	yield* later.run(message('hi'));
+	expect([later.sessionId, later.items.at(-1)?.k]).toEqual(['old', 'error']);
+	yield* later.run(message('hi'));
+	expect([later.sessionId, textOf(later.items.at(-1)), later.items.some(({ k }) => k === 'note')]).toEqual(['old', 'hello', false]);
+	const lost = yield* (yield* connect(['forgetful'])).open(saved);
+	yield* lost.run(message('hi'));
+	expect([lost.sessionId, lost.items.slice(-2).map(({ k }) => k), textOf(lost.items.at(-2))]).toEqual(['s0', ['note', 'text'], expect.stringContaining('could not reopen this chat')]);
+}));
+
+// Edits
+
+it.live('undo gives back the text from before the edit, not from before a step that failed', () => Effect.gen(function* () {
+	const file = path.join(folder, 'by-hand.txt');
+	fs.writeFileSync(file, 'one\ntwo\n');
+	const { thread } = yield* chat([]);
+	const turn = yield* Effect.forkChild(thread.run(message('hang')));
+	yield* until(() => working(thread));
+	const step = (toolCallId: string) => thread.onUpdate({ sessionUpdate: 'tool_call', toolCallId, kind: 'edit', status: 'pending', locations: [{ path: file }] }).pipe(Effect.andThen(Effect.sleep('50 millis')));
+	yield* step('1');
+	yield* thread.onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: '1', status: 'failed' });
+	fs.writeFileSync(file, 'one\ntwo\nby hand\n');
+	yield* step('2');
+	fs.writeFileSync(file, 'one\nthree\nby hand\n');
+	yield* thread.onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: '2', status: 'completed', content: [{ type: 'diff', path: file, oldText: 'two', newText: 'three' }] });
+	yield* thread.stop;
+	yield* Fiber.join(turn);
+	expect(yield* thread.changes.conflicts([file])).toEqual([]);
+	yield* thread.undo([file]);
+	expect(fs.readFileSync(file, 'utf8')).toBe('one\ntwo\nby hand\n');
+}));
+
+it.effect('an undo that fails halfway keeps only what it did not put back', () => Effect.gen(function* () {
+	const good = path.join(folder, 'good.txt'), blocked = path.join(folder, 'blocker', 'bad.txt');
+	fs.writeFileSync(good, 'after');
+	fs.writeFileSync(path.dirname(blocked), 'not a folder');
+	let told = 0;
+	const changes = new Changes([good, blocked].map(name => [name, { before: 'before', after: 'after' }]), yield* Effect.scope, () => { told++; });
+	expect((yield* Effect.flip(changes.undo([good, blocked])))._tag).toBe('FileError');
+	expect([fs.readFileSync(good, 'utf8'), changes.paths, told]).toEqual(['before', [blocked], 1]);
+}));
+
 // Choices
+
+it.live('session modes of older agents are a choice like any other', () => Effect.gen(function* () {
+	const { thread, another, saved } = yield* chat(['older']);
+	yield* thread.ensure;
+	yield* thread.configure('model', 'large');
+	yield* thread.configure('$mode', 'plan');
+	expect([thread.mode?.value, saved]).toEqual(['plan', { user: { model: 'large' }, folder: { $mode: 'plan' } }]);
+	const next = yield* another;
+	yield* next.ensure;
+	expect(next.options.map(option => option.value)).toEqual(['large', 'plan']);
+}));
 
 it.live('a mode stays in its folder, a model does not, and working without asking stays in its chat', () => Effect.gen(function* () {
 	const { thread, another, saved } = yield* chat([]);
@@ -268,31 +385,50 @@ it('modes that earlier versions kept for all folders do not carry over', () => {
 	}
 });
 
+// Agents
+
+it.live('an agent that breaks when asked is neither signed out nor too old', () => Effect.gen(function* () {
+	const bin = path.join(folder, 'crashes');
+	fs.writeFileSync(bin, '#!/bin/sh\necho "Error: config.toml: permission denied" >&2\nexit 1\n', { mode: 0o755 });
+	const context = yield* Layer.build(Agents.layer({ storage: folder, extensionDir: folder }));
+	const found = yield* Context.get(context, Agents).detect(listAgents({}).filter(({ id }) => id === 'codex' || id === 'gemini').map(agent => ({ ...agent, bin })));
+	expect(found.map(({ id, installed, signedIn, outdated }) => [id, installed, signedIn, outdated])).toEqual([['codex', true, undefined, undefined], ['gemini', true, undefined, undefined]]);
+}));
+
+it('the log can print anything that was thrown', () => {
+	for (const cause of [new Error('why'), 'text', undefined, { odd: true }]) {
+		expect(Cause.pretty(Cause.fail(new EditorError({ message: 'turned down', cause })))).toContain('turned down');
+	}
+});
+
 // Sign-in
 
+const hosts = ['claude.ai', 'claude.com', 'anthropic.com'];
 let signIns = 0;
-const signIn = Effect.fnUntraced(function* (flags: ReadonlyArray<string>, options: Partial<SignInHost> = {}) {
+interface Fake extends Partial<SignInHost> { readonly signedIn?: boolean; readonly missing?: boolean }
+const signIn = Effect.fnUntraced(function* (flags: ReadonlyArray<string>, { signedIn, missing, ...options }: Fake = {}) {
 	const phases: Array<string> = [];
 	const file = path.join(folder, `signed-in-${signIns++}`);
-	const launch = command('claude.js', ...flags);
-	const signing = yield* makeSignIn({
-		launch: Effect.succeed({ ...launch, env: { ...launch.env, SIGNED_IN: file } }), grace: 200, timeout: 5000,
-		check: Effect.sync(() => ({ signedIn: fs.existsSync(file), account: 'Max' })), changed: () => { phases.push(signing.state.phase); }, ...options,
-	});
+	const { command: node, args, env } = command('claude.js', ...flags);
+	const agent: SigningAgent = { id: 'fake', name: 'Fake', plan: '', bin: 'fake', signIn: { hosts, others: '', ways: [{ id: 'usual', name: 'Usual', args: [...args, 'auth', 'login'] }] } };
+	const signing = yield* makeSignIn({ grace: 200, timeout: 5000, changed: ({ phase }) => { phases.push(phase); }, ...options }).pipe(Effect.provideService(Agents, Agents.of({
+		launch: () => Effect.die('not a chat'),
+		locate: () => missing ? Effect.fail(new AgentMissing({ message: 'Fake is not installed.' })) : Effect.succeed({ command: node, env: { ...env, SIGNED_IN: file } }),
+		detect: () => Effect.sync((): ReadonlyArray<AgentInfo> => [{ id: 'fake', name: 'Fake', plan: '', signIn: true, installed: true, signedIn: signedIn ?? fs.existsSync(file), account: 'Max' }]),
+	})));
 	yield* Effect.addFinalizer(() => signing.cancel);
-	// The fake takes its script and flags as arguments, so the ones of the sign-in follow them.
-	const start = signing.start([...launch.args, 'auth', 'login', '--claudeai']);
+	const start = signing.start(agent);
 	/** Starts, and goes on when there is a link. */
 	const begin = Effect.forkChild(start).pipe(Effect.tap(() => until(() => signing.link !== undefined)));
 	return { signing, phases, start, begin };
 });
 
-const ends = (flags: ReadonlyArray<string>, options?: Partial<SignInHost>) => signIn(flags, options).pipe(Effect.flatMap(({ start }) => start));
+const ends = (...args: Parameters<typeof signIn>) => signIn(...args).pipe(Effect.flatMap(({ start }) => start));
 
 it.layer(Processes.layer, { excludeTestServices: true })('sign-in', test => {
 	test.effect('signs in when the browser comes back', () => Effect.gen(function* () {
 		const { phases, start } = yield* signIn(['browser']);
-		expect(yield* start).toEqual({ phase: 'done', account: 'Max' });
+		expect(yield* start).toMatchObject({ phase: 'done', account: 'Max', agent: { id: 'fake', terminal: false } });
 		expect(phases).toEqual(['starting', 'waiting', 'checking', 'done']);
 	}));
 
@@ -301,7 +437,7 @@ it.layer(Processes.layer, { excludeTestServices: true })('sign-in', test => {
 		const running = yield* begin;
 		expect(['', 'two words#b', 'a#b\nc', 'x#'.padEnd(5000, 'y'), 'half', 'half#', '#half'].map(code => signing.submit(code))).toEqual(Array(7).fill(false));
 		expect(signing.submit(' right-code#state ')).toBe(true);
-		expect(yield* Fiber.join(running)).toEqual({ phase: 'done', account: 'Max' });
+		expect(yield* Fiber.join(running)).toMatchObject({ phase: 'done', account: 'Max', agent: { id: 'fake', terminal: false } });
 	}));
 
 	test.effect('says that a code was wrong, and starts again', () => Effect.gen(function* () {
@@ -336,9 +472,9 @@ it.layer(Processes.layer, { excludeTestServices: true })('sign-in', test => {
 
 	test.effect('a sign-in that takes too long, fails, or leaves the agent signed out is not one', () => Effect.gen(function* () {
 		expect(yield* ends(['stubborn'], { timeout: 300 })).toMatchObject({ phase: 'failed', error: expect.stringContaining('too long') });
-		expect(yield* ends(['broken'])).toEqual({ phase: 'failed', error: 'Login failed: see' });
-		expect(yield* ends(['browser'], { check: Effect.succeed({ signedIn: false }) })).toMatchObject({ phase: 'failed', error: expect.stringContaining('signed out') });
-		expect(yield* ends([], { launch: Effect.fail(new AgentMissing({ message: 'Claude Code is not installed.' })) })).toEqual({ phase: 'failed', error: 'Claude Code is not installed.' });
+		expect(yield* ends(['broken'])).toMatchObject({ phase: 'failed', error: 'Login failed: see' });
+		expect(yield* ends(['browser'], { signedIn: false })).toMatchObject({ phase: 'failed', error: expect.stringContaining('signed out') });
+		expect(yield* ends([], { missing: true })).toMatchObject({ phase: 'failed', error: 'Fake is not installed.' });
 	}));
 
 	test.effect('a link that is not of the maker is not offered', () => Effect.gen(function* () {
@@ -352,9 +488,9 @@ it.layer(Processes.layer, { excludeTestServices: true })('sign-in', test => {
 
 it('only a link of the maker is offered', () => {
 	const good = 'https://claude.com/cai/oauth/authorize?code=true&state=a';
-	expect(signInLink(`visit: \u001b[4m${good}\u001b[0m\n`)).toBe(good);
-	expect(signInLink(`visit: ${good}`)).toBeUndefined();
+	expect(signInLink(`visit: \u001b[4m${good}\u001b[0m\n`, hosts)).toBe(good);
+	expect(signInLink(`visit: ${good}`, hosts)).toBeUndefined();
 	for (const link of ['http://claude.com/a', 'https://claude.com.evil.test/a', 'https://notclaude.com/a', 'https://claude.ai@evil.test/a', 'https://user:pass@claude.ai/a', 'https://claude.ai:8443/a', String.raw`https://claude.ai\@evil.test/a`, 'https://evil.test/?claude.ai', `https://claude.ai/${'a'.repeat(17_000)}`]) {
-		expect(signInLink(`visit: ${link}\n`)).toBeUndefined();
+		expect(signInLink(`visit: ${link}\n`, hosts)).toBeUndefined();
 	}
 });

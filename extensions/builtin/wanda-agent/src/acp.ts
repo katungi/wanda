@@ -1,8 +1,8 @@
 // A client for the Agent Client Protocol (https://agentclientprotocol.com): JSON-RPC over an agent's stdio, one message per line.
 import { Cause, Data, Deferred, Effect, Option, Queue, Schema } from 'effect';
-import { AgentClosed, AgentRefused } from './errors.ts';
+import { AgentClosed, AgentRefused, messageOf } from './errors.ts';
 import type { Launch } from './processes.ts';
-import { Processes } from './processes.ts';
+import { Processes, exitOf } from './processes.ts';
 import { fieldsOf } from './protocol.ts';
 import type { Fields } from './protocol.ts';
 
@@ -35,12 +35,10 @@ export interface AcpClient {
 
 type Output = Data.TaggedEnum<{
 	Text: { readonly text: string };
-	/** The process is gone, but what it wrote may still be on its way. */
-	Exited: { readonly code: number | null };
 	Ended: { readonly code: number | null };
-	Failed: { readonly message: string };
+	Failed: { readonly error: AgentClosed };
 }>;
-const { Text, Exited, Ended, Failed, $match } = Data.taggedEnum<Output>();
+const { Text, Ended, Failed, $match } = Data.taggedEnum<Output>();
 
 const any = Schema.optional(Schema.Unknown);
 const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ id: any, method: any, params: any, result: any, error: any })));
@@ -58,9 +56,10 @@ export const makeAcpClient = Effect.fn('makeAcpClient')(function* (launch: Launc
 	let nextId = 1, stderr = '', closed: AgentClosed | undefined;
 
 	const child = yield* processes.start(launch);
-	child.on('error', error => Queue.offerUnsafe(output, Failed({ message: error.message })));
-	child.on('exit', code => Queue.offerUnsafe(output, Exited({ code })));
-	child.on('close', code => Queue.offerUnsafe(output, Ended({ code })));
+	yield* exitOf(child).pipe(
+		Effect.match({ onSuccess: code => Ended({ code }), onFailure: error => Failed({ error }) }),
+		Effect.flatMap(end => Queue.offer(output, end)),
+		Effect.forkIn(scope, { startImmediately: true }));
 	child.stdin.on('error', () => { /* `close` reports it */ });
 	child.stderr.setEncoding('utf8');
 	child.stderr.on('data', (text: string) => { stderr = (stderr + text).slice(-4000); });
@@ -100,7 +99,7 @@ export const makeAcpClient = Effect.fn('makeAcpClient')(function* (launch: Launc
 			}
 			// The answer can take as long as the user does, so what comes next does not wait for it.
 			yield* Effect.suspend(() => handlers.onRequest(method, given)).pipe(
-				Effect.catchDefect(defect => Effect.fail(new AgentRefused({ message: defect instanceof Error ? defect.message : String(defect), code: internalError }))),
+				Effect.catchDefect(defect => Effect.fail(new AgentRefused({ message: messageOf(defect), code: internalError }))),
 				Effect.matchEffect({ onSuccess: value => write({ id, result: value }), onFailure: ({ code, message }) => write({ id, error: { code, message } }) }),
 				Effect.forkIn(scope, { startImmediately: true }));
 			return;
@@ -144,10 +143,8 @@ export const makeAcpClient = Effect.fn('makeAcpClient')(function* (launch: Launc
 	yield* Queue.take(output).pipe(
 		Effect.flatMap($match({
 			Text: ({ text }) => read(text),
-			// A child of the agent can hold its output open, so `close` may never come.
-			Exited: ({ code }) => Effect.sync(() => Queue.offerUnsafe(output, Ended({ code }))).pipe(Effect.delay(500), Effect.forkIn(scope), Effect.asVoid),
 			Ended: ({ code }) => close(exited(code)),
-			Failed: ({ message }) => close(new AgentClosed({ message, reason: 'spawn' })),
+			Failed: ({ error }) => close(error),
 		})),
 		Effect.forever,
 		Effect.forkIn(scope));

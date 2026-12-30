@@ -262,31 +262,33 @@
 		if (last && !state.running) { post('send', { message: { text: last.text, files: last.files ?? [], images: last.images ?? [] } }); }
 	}
 
-	/** The sign-in to Claude Code, which its own command does: signin.js. */
-	function drawSignIn({ phase, account, error }) {
-		signInCard.hidden = phase === 'idle';
+	/** The sign-in to an agent, which its own command does: src/signin.ts. */
+	function drawSignIn({ phase, agent, account, error }) {
+		signInCard.hidden = !agent;
+		if (!agent) { return; }
 		const action = (label, type, rest) => h('button.secondary', { onclick: () => post(type, rest) }, label);
 		const show = (title, text, ...more) => signInCard.replaceChildren(h('div.error-title', null, title), h('div.error-text', null, text), ...more);
+		const [, ...ways] = agent.ways; // The first is the usual one.
+		const others = ways.length ? h('div.sign-in-other', null, h('span.dim', null, agent.others), ways.map(({ id, name }) => h('button.link', { onclick: () => post('signIn', { method: id, instead: true }) }, name))) : '';
 		if (phase === 'starting' || phase === 'checking') {
-			show('Sign In to Claude Code', phase === 'starting' ? 'Opening your browser…' : 'Checking your sign-in…', h('div.actions', null, action('Cancel', 'signInCancel')));
+			show(`Sign In to ${agent.name}`, phase === 'starting' ? 'Opening your browser…' : 'Checking your sign-in…', h('div.actions', null, action('Cancel', 'signInCancel')));
 		} else if (phase === 'waiting') {
 			const code = h('input.code-input', { type: 'text', placeholder: 'Paste the code here', autocomplete: 'off', spellcheck: false, 'aria-label': 'Sign-in code' });
 			const submit = () => { if (code.value.trim()) { post('signInCode', { code: code.value }); code.value = ''; } };
 			code.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit(); } });
-			show('Finish in Your Browser', 'Claude Code keeps the sign-in. Wanda never sees your password.',
+			show('Finish in Your Browser', `${agent.name} keeps the sign-in. Wanda never sees your password.`,
 				h('div.actions', null, action('Open Link Again', 'signInOpen'), action('Copy Link', 'signInCopy'), action('Cancel', 'signInCancel')),
 				h('div.sign-in-code', null, h(error ? 'div.bad' : 'div.dim', null, error ?? 'Only if the browser shows you a code:'), h('div.code-row', null, code, h('button.secondary', { onclick: submit }, 'Continue'))),
-				h('div.sign-in-other', null, h('span.dim', null, 'Not a Claude subscription?'), signInWay('Anthropic Console', 'console'), signInWay('Company SSO', 'sso')));
+				others);
 		} else if (phase === 'done') {
 			const failed = items.at(-1)?.reason === 'auth';
-			show('Signed In to Claude Code', account ? `Your ${account} plan is ready to use.` : 'Your account is ready to use.', h('div.actions', null,
+			show(`Signed In to ${agent.name}`, account ? `Your ${account} plan is ready to use.` : 'Your account is ready to use.', h('div.actions', null,
 				failed && h('button.primary', { onclick: () => { post('signInCancel'); retry(); } }, 'Send Message Again'), action(failed ? 'Close' : 'Done', 'signInCancel')));
 		} else if (phase === 'failed') {
-			show('Sign-In Did Not Finish', error ?? '', h('div.actions', null, h('button.primary', { onclick: () => post('signIn', { method: 'subscription' }) }, 'Try Again'), action('Use Terminal Instead', 'signInTerminal'), action('Close', 'signInCancel')),
-				h('div.sign-in-other', null, h('span.dim', null, 'Not a Claude subscription?'), signInWay('Anthropic Console', 'console'), signInWay('Company SSO', 'sso')));
+			show('Sign-In Did Not Finish', error ?? '', h('div.actions', null, h('button.primary', { onclick: () => post('signIn') }, 'Try Again'), agent.terminal && action('Use Terminal Instead', 'signInTerminal'), action('Close', 'signInCancel')),
+				others);
 		}
 	}
-	const signInWay = (label, method) => h('button.link', { onclick: () => post('signIn', { method, instead: true }) }, label);
 
 	function diffView(diff) {
 		return h('div.diff', null, h('div.diff-lines', null, diff.lines.map(line => line.t === '@' ? h('div.gap') : h(`div.${{ '+': 'add', '-': 'del', ' ': 'same' }[line.t]}`, null, line.s || ' '))));

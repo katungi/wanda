@@ -3,20 +3,24 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Context, Effect, Layer, Option, Schema } from 'effect';
+import { Cause, Context, Effect, Layer, Option, Schema } from 'effect';
 import { AgentMissing, ChatError } from './errors.ts';
 import { file } from './files.ts';
 import { output } from './processes.ts';
-import type { Launch } from './processes.ts';
+import type { Launch, Output } from './processes.ts';
 import { fieldsOf } from './protocol.ts';
 import { makeShared } from './shared.ts';
 
-/** What an agent says about itself when asked. */
-export interface AgentStatus {
-	readonly signedIn?: boolean | undefined;
-	readonly account?: string | undefined;
-	readonly outdated?: boolean | undefined;
-}
+/** What the pickers show of an agent. A run of the extension keeps it for the next one. */
+const AgentInfo = Schema.Struct({
+	id: Schema.String, name: Schema.String, plan: Schema.String, install: Schema.optional(Schema.String), login: Schema.optional(Schema.String), signIn: Schema.Boolean, installed: Schema.Boolean,
+	signedIn: Schema.optional(Schema.Boolean), account: Schema.optional(Schema.String), outdated: Schema.optional(Schema.Boolean),
+});
+export type AgentInfo = typeof AgentInfo.Type;
+export const decodeDetected = Schema.decodeUnknownOption(Schema.Array(AgentInfo));
+
+/** What an agent says about its account when asked. Nothing when its answer is not one Wanda knows. */
+export type AgentStatus = Pick<AgentInfo, 'signedIn' | 'account'>;
 
 interface Adapter {
 	readonly name: string;
@@ -25,10 +29,26 @@ interface Adapter {
 	readonly bin: string;
 }
 
+/** How to run an agent's own sign-in from the chat (signin.ts). */
+export interface SignInFlow {
+	/** The maker's own sites. A link to any other is not offered. */
+	readonly hosts: ReadonlyArray<string>;
+	/** The first is the usual one. */
+	readonly ways: readonly [SignInWay, ...ReadonlyArray<SignInWay>];
+	/** Leads to the other ways. */
+	readonly others: string;
+}
+interface SignInWay {
+	readonly id: string;
+	readonly name: string;
+	readonly args: ReadonlyArray<string>;
+}
+
 /**
  * `adapter`: the agent speaks ACP through a package pinned by adapters/<name>/bun.lock. It is fetched on first use,
  * not shipped, because the Claude Agent SDK's license does not allow Wanda to redistribute it.
- * `signIn`: the ways to run its own sign-in from the chat (signin.ts). The others sign in with `login` in a terminal.
+ * `signIn`: the agents without it sign in with `login` in a terminal.
+ * `requires`: tells from what the agent prints whether it is new enough.
  */
 export interface Agent {
 	readonly id: string;
@@ -40,42 +60,40 @@ export interface Agent {
 	readonly adapter?: Adapter;
 	readonly install?: string;
 	readonly login?: string;
-	readonly signIn?: ReadonlyMap<string, ReadonlyArray<string>>;
+	readonly signIn?: SignInFlow;
 	readonly status?: { readonly args: ReadonlyArray<string>; readonly read: (text: string) => AgentStatus };
-}
-
-/** What the pickers show of an agent. */
-export interface AgentInfo extends AgentStatus {
-	readonly id: string;
-	readonly name: string;
-	readonly plan: string;
-	readonly install: string | undefined;
-	readonly login: string | undefined;
-	readonly signIn: boolean;
-	readonly installed: boolean;
+	readonly requires?: { readonly args: ReadonlyArray<string>; readonly met: (text: string) => boolean };
 }
 
 const title = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
-const decodeClaudeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ loggedIn: Schema.optional(Schema.Unknown), subscriptionType: Schema.optional(Schema.NullOr(Schema.String)) })));
+const decodeClaudeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ loggedIn: Schema.Boolean, subscriptionType: Schema.optional(Schema.NullOr(Schema.String)) })));
 /** An older version prints something else, which says nothing. */
 const claudeStatus = (text: string): AgentStatus => Option.match(decodeClaudeStatus(text), {
 	onNone: () => ({}),
-	onSome: ({ loggedIn, subscriptionType }) => ({ signedIn: Boolean(loggedIn), account: subscriptionType ? title(subscriptionType) : undefined }),
+	onSome: ({ loggedIn, subscriptionType }) => ({ signedIn: loggedIn, account: subscriptionType ? title(subscriptionType) : undefined }),
 });
 
+/** It fails when signed out, and also when it is broken, so only its words tell. */
 function codexStatus(text: string): AgentStatus {
+	if (/not logged in/i.test(text)) {
+		return { signedIn: false };
+	}
 	const account = /API key/i.test(text) ? 'API Key' : undefined;
-	return { signedIn: /logged in/i.test(text) && !/not logged in/i.test(text), account: text.includes('ChatGPT') ? 'ChatGPT' : account };
+	return /logged in/i.test(text) ? { signedIn: true, account: text.includes('ChatGPT') ? 'ChatGPT' : account } : {};
 }
-
-const speaksAcp = (help: string) => /--acp\b/.test(help);
 
 const known: ReadonlyArray<Agent> = [
 	{
 		id: 'claude', name: 'Claude Code', plan: 'Claude Pro, Max, Team or API', bin: 'claude', adapter: { name: 'claude', entry: '@agentclientprotocol/claude-agent-acp/dist/index.js', bin: 'CLAUDE_CODE_EXECUTABLE' },
 		install: 'curl -fsSL https://claude.ai/install.sh | bash', login: 'claude auth login',
-		signIn: new Map([['subscription', ['auth', 'login', '--claudeai']], ['console', ['auth', 'login', '--console']], ['sso', ['auth', 'login', '--sso']]]),
+		signIn: {
+			hosts: ['claude.ai', 'claude.com', 'anthropic.com'], others: 'Not a Claude subscription?', ways: [
+				{ id: 'subscription', name: 'Claude Subscription', args: ['auth', 'login', '--claudeai'] },
+				{ id: 'console', name: 'Anthropic Console', args: ['auth', 'login', '--console'] },
+				{ id: 'sso', name: 'Company SSO', args: ['auth', 'login', '--sso'] },
+			],
+		},
 		status: { args: ['auth', 'status'], read: claudeStatus },
 	},
 	{
@@ -87,7 +105,7 @@ const known: ReadonlyArray<Agent> = [
 	{ id: 'cursor', name: 'Cursor', plan: 'Cursor Pro or Business', bin: 'cursor-agent', args: ['acp'], install: 'curl https://cursor.com/install -fsS | bash', login: 'cursor-agent login' },
 	{
 		id: 'gemini', name: 'Gemini CLI', plan: 'Google account or API key', bin: 'gemini', args: ['--acp'], install: 'npm install -g @google/gemini-cli@latest', login: 'gemini',
-		status: { args: ['--help'], read: text => ({ outdated: !speaksAcp(text) }) },
+		requires: { args: ['--help'], met: text => /--acp\b/.test(text) },
 	},
 	{ id: 'copilot', name: 'GitHub Copilot', plan: 'Copilot Pro or Business', bin: 'copilot', args: ['--acp'], install: 'npm install -g @github/copilot', login: 'copilot login' },
 	{ id: 'qwen', name: 'Qwen Code', plan: 'Qwen account or API key', bin: 'qwen', args: ['--acp'], install: 'npm install -g @qwen-code/qwen-code@latest', login: 'qwen' },
@@ -123,8 +141,8 @@ const findPath = Effect.gen(function* () {
 	let shell = '';
 	if (process.platform !== 'win32') {
 		extra.push('/opt/homebrew/bin', '/usr/local/bin');
-		const text = yield* output(process.env['SHELL'] ?? '/bin/sh', ['-ilc', 'printf "<wanda>%s</wanda>" "$PATH"'], process.env, 5000);
-		shell = /<wanda>(.*)<\/wanda>/s.exec(text ?? '')?.[1] ?? '';
+		const { text } = yield* output(process.env['SHELL'] ?? '/bin/sh', ['-ilc', 'printf "<wanda>%s</wanda>" "$PATH"'], process.env, 5000);
+		shell = /<wanda>(.*)<\/wanda>/s.exec(text)?.[1] ?? '';
 	}
 	return [...new Set([...shell.split(path.delimiter), ...(process.env['PATH'] ?? '').split(path.delimiter), ...extra].filter(Boolean))].join(path.delimiter);
 });
@@ -143,13 +161,11 @@ export class Agents extends Context.Service<Agents, {
 }>()('wanda/Agents') {
 	/** Adapters are installed into `storage`. */
 	static readonly layer = ({ storage, extensionDir }: { readonly storage: string; readonly extensionDir: string }) => Layer.effect(Agents, Effect.gen(function* () {
-		const lookUp = yield* makeShared<string, never>();
-		const install = yield* makeShared<string, ChatError>();
-		let searchPath: string | undefined;
+		const install = makeShared<string, ChatError>(yield* Effect.scope);
+		const searchPath = yield* Effect.cached(findPath);
 
 		const agentEnv = Effect.gen(function* () {
-			searchPath ??= yield* lookUp('PATH', findPath);
-			const env: NodeJS.ProcessEnv = { ...process.env, PATH: searchPath };
+			const env: NodeJS.ProcessEnv = { ...process.env, PATH: yield* searchPath };
 			// Set when Wanda itself was started from an agent's terminal; the CLIs refuse to nest.
 			delete env['CLAUDECODE'];
 			delete env['CLAUDE_CODE_ENTRYPOINT'];
@@ -165,18 +181,22 @@ export class Agents extends Context.Service<Agents, {
 			return { command: command.value, env };
 		});
 
-		const detect = Effect.fn('Agents.detect')(function* (agents: ReadonlyArray<Agent>) {
-			const env = yield* agentEnv;
-			return yield* Effect.forEach(agents, Effect.fnUntraced(function* (agent) {
-				const command = yield* which(agent.bin, env['PATH'] ?? '');
-				const text = Option.isSome(command) && agent.status ? yield* output(command.value, agent.status.args, env) : undefined;
-				const info: AgentInfo = {
-					id: agent.id, name: agent.name, plan: agent.plan, install: agent.install, login: agent.login, signIn: agent.signIn !== undefined, installed: Option.isSome(command),
-					...(text ? agent.status?.read(text) : undefined),
-				};
-				return info;
-			}), { concurrency: 'unbounded' });
+		/** Whether the agent is too old. One that fails to answer may not be, so it gets to say why when it starts. */
+		const isOutdated = Effect.fnUntraced(function* ({ requires }: Agent, { command, env }: Pick<Launch, 'command' | 'env'>) {
+			const help: Output | undefined = requires && (yield* output(command, requires.args, env));
+			return help !== undefined && help.succeeded && !requires?.met(help.text);
 		});
+
+		const detect = Effect.fn('Agents.detect')((agents: ReadonlyArray<Agent>) => Effect.forEach(agents, Effect.fnUntraced(function* (agent) {
+			const { id, name, plan, install: installation, login, status } = agent;
+			const found = Option.getOrUndefined(yield* Effect.option(locate(agent)));
+			const info: AgentInfo = { id, name, plan, install: installation, login, signIn: agent.signIn !== undefined, installed: found !== undefined };
+			if (!found) {
+				return info;
+			}
+			const said = status && (yield* output(found.command, status.args, found.env));
+			return { ...info, ...(said && status.read(said.text)), ...(yield* isOutdated(agent, found)) && { outdated: true } };
+		}), { concurrency: 'unbounded' }));
 
 		/** Installs the locked adapter once, with the Bun that runs the extension host. */
 		const installAdapter = Effect.fnUntraced(function* (adapter: Adapter, env: NodeJS.ProcessEnv) {
@@ -195,26 +215,26 @@ export class Agents extends Context.Service<Agents, {
 			yield* Effect.gen(function* () {
 				yield* file(() => fs.promises.writeFile(path.join(staging, 'bun.lock'), lock));
 				yield* file(() => fs.promises.copyFile(path.join(source, 'package.json'), path.join(staging, 'package.json')));
-				const text = yield* output(process.execPath, ['install', '--frozen-lockfile', '--production', '--omit=optional', '--omit=peer', '--ignore-scripts', '--cwd', staging], env, 180_000);
-				if (!(yield* exists(path.join(staging, 'node_modules', adapter.entry)))) {
-					return yield* new ChatError({ message: `Wanda could not download the adapter for this agent. Check your connection and try again.\n${(text ?? '').trim().split('\n').slice(-3).join('\n')}` });
+				const { text, succeeded } = yield* output(process.execPath, ['install', '--frozen-lockfile', '--production', '--omit=optional', '--omit=peer', '--ignore-scripts', '--cwd', staging], env, 180_000);
+				if (!succeeded || !(yield* exists(path.join(staging, 'node_modules', adapter.entry)))) {
+					return yield* new ChatError({ message: `Wanda could not download the adapter for this agent. Check your connection and try again.\n${text.trim().split('\n').slice(-3).join('\n')}` });
 				}
 				yield* file(() => fs.promises.rm(folder, { recursive: true, force: true }));
 				yield* file(() => fs.promises.rename(staging, folder));
 			}).pipe(Effect.ensuring(Effect.ignore(clear)));
 			return entry;
-		}, Effect.catchTag('FileError', ({ message }) => Effect.fail(new ChatError({ message }))));
+		}, Effect.catchTag('FileError', error => Effect.logWarning('Installing an adapter failed:', Cause.fail(error)).pipe(Effect.andThen(new ChatError({ message: error.message })))));
 
 		const launch = Effect.fn('Agents.launch')(function* (agent: Agent, cwd: string, onProgress: Progress) {
-			const { command, env } = yield* locate(agent);
-			if (agent.id === 'gemini' && !speaksAcp((yield* output(command, ['--help'], env)) ?? '--acp')) {
-				return yield* new AgentMissing({ message: 'This version of Gemini CLI is too old to work with Wanda. Update it and try again.' });
+			const found = yield* locate(agent), { command, env } = found;
+			if (yield* isOutdated(agent, found)) {
+				return yield* new AgentMissing({ message: `This version of ${agent.name} is too old to work with Wanda. Update it and try again.` });
 			}
 			const { adapter } = agent;
 			if (!adapter) {
 				return { command, args: agent.args ?? [], env, cwd };
 			}
-			const entry = yield* install(adapter.name, onProgress(`Setting up ${agent.name}`).pipe(Effect.andThen(installAdapter(adapter, env))));
+			const entry = yield* install.run(adapter.name, onProgress(`Setting up ${agent.name}`).pipe(Effect.andThen(installAdapter(adapter, env))));
 			return { command: process.execPath, args: [entry], env: { ...env, [adapter.bin]: command }, cwd };
 		});
 

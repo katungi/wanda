@@ -23,12 +23,28 @@ export interface StopOptions {
 	readonly alone?: boolean;
 }
 
-/** Output of a command, or undefined when it cannot run or takes too long. */
-export const output = (command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv, timeout = 10_000, maxBuffer = 1 << 20) => Effect.callback<string | undefined>(resume => {
-	const child = execFile(command, args, { env, timeout, maxBuffer }, (error, stdout, stderr) => resume(Effect.succeed(error && !stdout && !stderr ? undefined : stdout + stderr)));
+/** What a command printed, and whether it ran to its end without an error. Some say something useful and still fail, so both count. */
+export interface Output {
+	readonly text: string;
+	readonly succeeded: boolean;
+}
+
+/** Runs a command to its end, or until it takes too long. */
+export const output = (command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv, timeout = 10_000, maxBuffer = 1 << 20) => Effect.callback<Output>(resume => {
+	const child = execFile(command, args, { env, timeout, maxBuffer }, (error, stdout, stderr) => resume(Effect.succeed({ text: stdout + stderr, succeeded: !error })));
 	child.stdin?.end();
 	return Effect.sync(() => child.kill());
 });
+
+/** How a process ended. A child of it can hold its output open, so what it wrote is waited for only a moment. */
+export const exitOf = (child: Child) => {
+	const closed = Effect.callback<number | null, AgentClosed>(resume => {
+		child.on('error', cause => resume(Effect.fail(new AgentClosed({ message: cause.message, reason: 'spawn', cause }))));
+		child.on('close', code => resume(Effect.succeed(code)));
+	});
+	const exited = Effect.callback<number | null>(resume => { child.on('exit', code => resume(Effect.succeed(code))); });
+	return Effect.raceFirst(closed, exited.pipe(Effect.tap(() => Effect.sleep(500))));
+};
 
 interface Listed {
 	readonly pid: number;
@@ -37,7 +53,7 @@ interface Listed {
 	readonly started: string;
 }
 
-const processes = output('ps', ['-A', '-o', 'pid=,ppid=,pgid=,lstart='], process.env, 2000, 8 << 20).pipe(Effect.map((text = '') => text.split('\n').flatMap((line): Array<Listed> => {
+const processes = output('ps', ['-A', '-o', 'pid=,ppid=,pgid=,lstart='], process.env, 2000, 8 << 20).pipe(Effect.map(({ text }) => text.split('\n').flatMap((line): Array<Listed> => {
 	const [, pid, parent, group, started] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line) ?? [];
 	return started ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), started }] : [];
 })));
@@ -101,7 +117,7 @@ export class Processes extends Context.Service<Processes, {
 
 		const start = Effect.fn('Processes.start')(({ command, args, env, cwd }: Launch) => Effect.try({
 			try: (): Child => spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: !windows, windowsHide: true }),
-			catch: cause => new AgentClosed({ message: messageOf(cause), reason: 'spawn' }),
+			catch: cause => new AgentClosed({ message: messageOf(cause), reason: 'spawn', cause }),
 		}));
 
 		const stopTree = Effect.fn('Processes.stopTree')(function* ({ pid }: { readonly pid?: number | undefined }, options: StopOptions = {}) {

@@ -1,14 +1,16 @@
 // What the pages (media/) and the editor's own onboarding ask for.
 import { Schema } from 'effect';
 import type { AgentInfo } from './agents.ts';
+import type { ChangedFile } from './changes.ts';
 import type { Entry } from './chats.ts';
 import { Message } from './items.ts';
 import type { Item } from './items.ts';
+import type { Option } from './preferences.ts';
+import { maybe } from './protocol.ts';
 import type { SignInState } from './signin.ts';
 import type { Thread } from './thread.ts';
 
 const id = Schema.String;
-const maybe = <S extends Schema.Constraint>(schema: S) => Schema.optional(Schema.NullOr(schema));
 const plain = <const T extends string>(type: T) => Schema.Struct({ type: Schema.Literal(type) });
 
 const ChatMessage = Schema.Union([
@@ -66,8 +68,6 @@ export const decodeAgentId = Schema.decodeUnknownEffect(Schema.Struct({ id }));
 
 // What the pages hear.
 
-/** Saved by an earlier run, or just found. */
-export type DetectedAgent = Omit<AgentInfo, 'install' | 'login'> & Partial<Pick<AgentInfo, 'install' | 'login'>>;
 interface FileName {
 	readonly uri: string;
 	readonly name: string;
@@ -84,15 +84,15 @@ export type ToChatPage =
 	| { readonly type: 'signIn'; readonly signIn: SignInState }
 	| { readonly type: 'items'; readonly thread: string; readonly items: ReadonlyArray<readonly [number, Item | undefined]> }
 	| { readonly type: 'commands'; readonly commands: Thread['commands'] }
-	| { readonly type: 'changes'; readonly changes: ReturnType<Thread['changeList']> }
-	| { readonly type: 'thread'; readonly id: string; readonly items: ReadonlyArray<Item>; readonly changes: ReturnType<Thread['changeList']>; readonly commands: Thread['commands'] }
+	| { readonly type: 'changes'; readonly changes: ReadonlyArray<ChangedFile> }
+	| { readonly type: 'thread'; readonly id: string; readonly items: ReadonlyArray<Item>; readonly changes: ReadonlyArray<ChangedFile>; readonly commands: Thread['commands'] }
 	| {
 		readonly type: 'state'; readonly thread: string; readonly title: string; readonly running: boolean; readonly waiting: boolean; readonly progress: string; readonly usage: Thread['usage'];
-		readonly queue: ReadonlyArray<string>; readonly mode?: Thread['mode']; readonly options: unknown;
+		readonly queue: ReadonlyArray<string>; readonly mode?: Option | undefined; readonly options: ReadonlyArray<Option>;
 		readonly agent: { readonly id: string; readonly name: string; readonly login: boolean } | undefined;
 		readonly agents: ReadonlyArray<{ readonly id: string; readonly name: string; readonly installed: boolean }>;
 		readonly history: ReadonlyArray<Entry>; readonly open: boolean; readonly trusted: boolean;
 	};
 export type ToOnboardingPage =
-	| { readonly type: 'agents'; readonly agents: ReadonlyArray<DetectedAgent> }
-	| { readonly type: 'state'; readonly agent: string | undefined; readonly agents: ReadonlyArray<DetectedAgent>; readonly folder: boolean; readonly look: string | undefined };
+	| { readonly type: 'agents'; readonly agents: ReadonlyArray<AgentInfo> }
+	| { readonly type: 'state'; readonly agent: string | undefined; readonly agents: ReadonlyArray<AgentInfo>; readonly folder: boolean; readonly look: string | undefined };

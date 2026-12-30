@@ -16,11 +16,21 @@ const child = flags.has('child') ? launch(false) : undefined, stray = flags.has(
 if (flags.has('flood')) { setInterval(() => process.stdout.write('x'.repeat(1 << 18)), 1); }
 
 const options = { model: ['small', 'large'], mode: ['default', 'plan', 'bypassPermissions'] };
+/** Tells its session modes the way of older agents. */
+const older = flags.has('older'), modes = options.mode.map(id => ({ id, name: id }));
+if (older) { delete options.mode; }
+/** What it does not answer the first time. */
+const ignored = new Set([...flags].flatMap(flag => flag.startsWith('ignore:') ? [flag.slice(7)] : []));
+/** For a test that waits until a method arrived. */
+const arrived = new Map();
+const arrival = method => { if (!arrived.has(method)) { arrived.set(method, Promise.withResolvers()); } return arrived.get(method); };
 const sessions = new Map(), turns = new Map();
 const configOptions = id => Object.entries(options).map(([name, values]) => ({ id: name, name, category: name, type: 'select', currentValue: sessions.get(id)[name], options: values.map(value => ({ value, name: value })) }));
 
 async function receive({ id, method, params, result, error }) {
 	const reply = result => send({ id, result });
+	arrival(method).resolve(params);
+	if (ignored.delete(method)) { return; }
 	switch (method) {
 		case undefined:
 			if (id === 'question') {
@@ -28,18 +38,25 @@ async function receive({ id, method, params, result, error }) {
 				return send({ id: turns.get(receive.asking), result: { stopReason: 'end_turn' } });
 			}
 			return send({ id: receive.waiting, result: { result, error } });
-		case 'initialize': return flags.has('mute') ? undefined : reply({ protocolVersion: flags.has('version2') ? 2 : 1, agentCapabilities: { sessionCapabilities: { resume: {} } } });
+		case 'initialize': return flags.has('mute') ? undefined : reply({ protocolVersion: flags.has('version2') ? 2 : 1, agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } });
 		case 'session/resume':
 		case 'session/new': {
+			if (method === 'session/resume' && flags.has('forgetful')) { return send({ id, error: { code: -32603, message: 'No such session' } }); }
+			if (flags.has('slow')) { await new Promise(resolve => { setTimeout(resolve, 200); }); }
 			const sessionId = params.sessionId ?? `s${sessions.size}`;
 			sessions.set(sessionId, { model: 'small', mode: 'default' });
-			return reply({ sessionId, configOptions: configOptions(sessionId) });
+			return reply({ sessionId, configOptions: configOptions(sessionId), ...older && { modes: { currentModeId: 'default', availableModes: modes } } });
 		}
 		case 'session/set_config_option': sessions.get(params.sessionId)[params.configId] = params.value; return reply({ configOptions: configOptions(params.sessionId) });
+		case 'session/set_mode': case 'session/close': return reply({});
+		case 'arrived': return reply(await arrival(params.method).promise);
 		case 'session/cancel': if (flags.has('rude')) { return send({ id: turns.get(params.sessionId), error: { code: -32603, message: 'Interrupted' } }); }
 			if (!flags.has('deaf')) { send({ id: turns.get(params.sessionId), result: { stopReason: 'cancelled' } }); } return;
 		case 'session/prompt':
-			if (params.prompt[0].text === 'hang') { return turns.set(params.sessionId, id); }
+			if (params.prompt[0].text === 'hang') {
+				turns.set(params.sessionId, id);
+				return update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working' } });
+			}
 			if (params.prompt[0].text.startsWith('edit ')) {
 				const tool = { toolCallId: 'e', kind: 'edit', title: 'Edit', locations: [{ path: params.prompt[0].text.slice(5) }] }, file = tool.locations[0].path;
 				update(params.sessionId, { sessionUpdate: 'tool_call', ...tool, status: 'pending' });

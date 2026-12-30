@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, assert, beforeEach, expect, it, vi } from '@effect/vitest';
 import { activate, deactivate } from '../src/extension.ts';
-import { Uri, makeContext, openPanel, seen, settings, workspace } from './vscode.mjs';
+import { Uri, makeContext, openPanel, seen, settings, window, workspace } from './vscode.mjs';
 
 const agent = 'custom:Fake';
 let folder = '';
@@ -14,7 +14,7 @@ let context = makeContext('', '');
 const until = (check: () => void) => vi.waitFor(check, { timeout: 8000, interval: 10 });
 const run = (id: string, argument?: unknown) => seen.commands.get(id)?.(argument);
 /** The latest that the page heard of a type. */
-const last = (page: ReturnType<typeof openPanel>, type: string) => page.heard.findLast(message => message.type === type);
+const last = (page: Pick<ReturnType<typeof openPanel>, 'heard'>, type: string) => page.heard.findLast(message => message.type === type);
 const chatFile = (id: string) => path.join(folder, 'storage', 'chats', crypto.createHash('sha256').update(folder).digest('hex').slice(0, 16), `${id}.json`);
 
 beforeEach(() => {
@@ -70,6 +70,36 @@ it('a chat that an earlier version saved opens', async () => {
 	expect(last(page, 'thread')?.items).toMatchObject(items.map(({ k }) => ({ k })));
 });
 
+it('a chat that cannot be saved says so once', async () => {
+	fs.writeFileSync(path.join(folder, 'storage'), 'not a folder');
+	activate(context);
+	const page = openPanel();
+	for (const text of ['one', 'two']) {
+		page.say({ type: 'send', message: { text, files: [], images: [] } });
+		await until(() => { expect([last(page, 'state')?.running, page.heard]).toMatchObject([false, expect.arrayContaining([expect.objectContaining({ type: 'items', items: expect.arrayContaining([[expect.anything(), expect.objectContaining({ text })]]) })])]); });
+	}
+	expect(seen.errors).toEqual([expect.stringContaining('could not save this chat')]);
+	expect(seen.log.filter(line => line.startsWith('Saving a chat failed')).length).toBeGreaterThan(1);
+});
+
+it('a selection waits for a page that listens', async () => {
+	activate(context);
+	const closed = openPanel();
+	closed.say({ type: 'ready' });
+	await until(() => { expect(last(closed, 'thread')).toBeDefined(); });
+	closed.close();
+	Object.assign(window, { activeTextEditor: { document: { uri: Uri.file('/a.txt'), lineAt: () => ({ text: 'one' }), getText: () => 'one' }, selection: { isEmpty: false, start: { line: 0, character: 0 }, end: { line: 0, character: 3 } } } });
+	try {
+		await run('wanda.addToChat');
+	} finally {
+		Object.assign(window, { activeTextEditor: undefined });
+	}
+	const page = openPanel();
+	expect([last(closed, 'focus'), last(page, 'focus')]).toEqual([undefined, undefined]);
+	page.say({ type: 'ready' });
+	await until(() => { expect(last(page, 'focus')).toMatchObject({ file: { name: 'a.txt', range: '1-1', text: 'one' } }); });
+});
+
 it('changes can be reviewed and undone from the page', async () => {
 	const file = path.join(folder, 'edited.txt');
 	fs.writeFileSync(file, 'one\ntwo\n');
@@ -106,7 +136,7 @@ it('the commands of the editor\'s onboarding keep their contract', async () => {
 	expect(await run('wanda.agents.detect')).toContainEqual(expect.objectContaining({ id: agent, name: 'Fake', installed: true, signIn: false }));
 	await run('wanda.agents.choose', { default: agent, selected: [agent] });
 	expect([context.globalState.get('agent'), context.globalState.get('onboarded')]).toEqual([agent, true]);
-	expect(await run('wanda.agents.signIn', { id: agent })).toEqual({ phase: 'failed' });
+	expect(await run('wanda.agents.signIn', { id: agent })).toEqual({ phase: 'failed', error: 'Fake cannot sign in from here.' });
 	expect(await run('wanda.agents.run', { id: agent, login: false })).toBeUndefined();
 	await run('wanda.agents.cancelSignIn');
 	await expect(run('wanda.agents.signIn', {})).rejects.toThrow();

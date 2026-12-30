@@ -1,55 +1,82 @@
 // Signs in to an agent with its own command, without a terminal. The agent opens the browser, talks to its maker and
 // keeps what it gets; Wanda only passes on a code the user pastes, and never sees, stores or logs a credential.
-import { Effect, Fiber, Option } from 'effect';
-import { AgentClosed } from './errors.ts';
-import type { AgentStatus } from './agents.ts';
-import { Processes } from './processes.ts';
-import type { Child, Launch } from './processes.ts';
+import os from 'node:os';
+import { Data, Effect, Fiber, Option } from 'effect';
+import { Agents } from './agents.ts';
+import type { Agent, SignInFlow } from './agents.ts';
+import { messageOf } from './errors.ts';
+import { Processes, exitOf } from './processes.ts';
+import type { Child } from './processes.ts';
+import { plain } from './text.ts';
 
 const maxOutput = 64 << 10, maxLink = 16_384, maxCode = 4096;
-const hosts = /(?:^|\.)(?:claude\.ai|claude\.com|anthropic\.com)$/;
 /** Where the browser is not handed to the system, it can be a child of the agent: ending a sign-in must not close it. */
 const alone = process.platform !== 'darwin';
-// eslint-disable-next-line no-control-regex
-const plain = (text: string) => text.replaceAll(/\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '');
 
-/** The sign-in page in what the command printed, only if it is one of the maker's own. */
-export function signInLink(output: string) {
+/** The sign-in page in what the command printed, only if it is on one of the maker's own sites. */
+export function signInLink(output: string, hosts: ReadonlyArray<string>) {
 	// The space after it tells that the link arrived whole.
 	for (const [text] of plain(output).matchAll(/https?:\/\/[^\s"'<>]+(?=\s)/g)) {
 		// A backslash ends the host for some readers of a link and not for others.
 		const url = text.length <= maxLink && !text.includes('\\') && URL.canParse(text) ? new URL(text) : undefined;
-		if (url?.protocol === 'https:' && !url.username && !url.password && !url.port && hosts.test(url.hostname)) {
+		if (url?.protocol === 'https:' && !url.username && !url.password && !url.port && hosts.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
 			return url.href;
 		}
 	}
 	return undefined;
 }
 
-/** What the page shows. It hears that there is a link, not the link. */
+/** An agent that can sign in from the chat. */
+export type SigningAgent = Agent & { readonly signIn: SignInFlow };
+export const canSignIn = (agent: Agent | undefined): agent is SigningAgent => agent?.signIn !== undefined;
+
+type Stage = Data.TaggedEnum<{
+	Starting: object;
+	/** For the browser, or for a code. */
+	Waiting: { readonly child: Child; readonly link: string; readonly error?: string };
+	/** The command looks at the code it got. */
+	Sent: { readonly child: Child; readonly link: string };
+	/** The command is done, and the agent says whether it is signed in. */
+	Checking: object;
+	Done: { readonly account: string | undefined };
+	Failed: { readonly error: string };
+}>;
+const { Starting, Waiting, Sent, Checking, Done, Failed, $is, $match } = Data.taggedEnum<Stage>();
+
+interface Attempt {
+	readonly agent: SigningAgent;
+	stage: Stage;
+	/** What the command printed since it started, or since it got a code. */
+	output: string;
+	fiber?: Fiber.Fiber<void>;
+}
+
+/** What the page shows. It does not hear the link. */
 export interface SignInState {
 	/** `waiting` is for the browser. */
 	readonly phase: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'failed';
-	readonly link?: true;
+	readonly agent?: { readonly id: string; readonly name: string; readonly terminal: boolean; readonly others: string; readonly ways: ReadonlyArray<{ readonly id: string; readonly name: string }> };
 	readonly account?: string | undefined;
-	readonly error?: string;
+	readonly error?: string | undefined;
 }
+
+const idle: SignInState = { phase: 'idle' };
+const stateOf = ({ agent: { id, name, login, signIn: { others, ways } }, stage }: Attempt): SignInState => ({
+	agent: { id, name, terminal: !!login, others, ways: ways.map(way => ({ id: way.id, name: way.name })) },
+	...$match(stage, {
+		Starting: (): SignInState => ({ phase: 'starting' }),
+		Waiting: ({ error }): SignInState => ({ phase: 'waiting', error }),
+		Sent: (): SignInState => ({ phase: 'checking' }),
+		Checking: (): SignInState => ({ phase: 'checking' }),
+		Done: ({ account }): SignInState => ({ phase: 'done', account }),
+		Failed: ({ error }): SignInState => ({ phase: 'failed', error }),
+	}),
+});
 
 export interface SignInHost {
-	readonly launch: Effect.Effect<Omit<Launch, 'args'>, { readonly message: string }>;
-	/** Asks the agent whether it is signed in now. */
-	readonly check: Effect.Effect<AgentStatus, { readonly message: string }>;
-	readonly changed: () => void;
+	readonly changed: (state: SignInState) => void;
 	readonly timeout?: number;
 	readonly grace?: number;
-}
-
-interface Attempt {
-	child?: Child;
-	link?: string | undefined;
-	output: string;
-	/** Whether the user gave a code that the command has not turned down. */
-	answered: boolean;
 }
 
 export interface SignIn {
@@ -57,115 +84,106 @@ export interface SignIn {
 	/** The page to open again when the browser did not. */
 	readonly link: string | undefined;
 	readonly pid: number | undefined;
-	/** Gives the state it ends in. A second call joins the one that runs. */
-	readonly start: (args: ReadonlyArray<string>) => Effect.Effect<SignInState>;
+	/** Gives the state it ends in. A second call for the same agent joins the one that runs. */
+	readonly start: (agent: SigningAgent, way?: string) => Effect.Effect<SignInState>;
 	/** Passes on the code the browser showed. Returns whether it looks like one. */
 	readonly submit: (text: string) => boolean;
 	/** Ends a running sign-in, or clears what the last one said. */
 	readonly cancel: Effect.Effect<void>;
 }
 
-/** How a command ended. */
-const exitOf = (child: Child) => Effect.callback<number | null, AgentClosed>(resume => {
-	child.on('error', ({ message }) => resume(Effect.fail(new AgentClosed({ message, reason: 'spawn' }))));
-	child.on('close', code => resume(Effect.succeed(code)));
-	// The browser can hold its output open.
-	child.on('exit', code => resume(Effect.succeed(code).pipe(Effect.delay(500))));
-});
-
 /** One sign-in at a time. */
 export const makeSignIn = Effect.fnUntraced(function* (host: SignInHost) {
-	const processes = yield* Processes;
+	const agents = yield* Agents, processes = yield* Processes;
 	const scope = yield* Effect.scope;
-	let state: SignInState = { phase: 'idle' };
-	let attempt: Attempt | undefined, running: Fiber.Fiber<void> | undefined;
+	let attempt: Attempt | undefined;
 
-	const set = (next: SignInState) => {
-		state = next;
-		host.changed();
+	/** One that was cancelled can go on for a moment, but nobody hears of it. */
+	const move = (own: Attempt, stage: Stage) => {
+		own.stage = stage;
+		if (attempt === own) {
+			host.changed(stateOf(own));
+		}
 	};
 
-	const read = (own: Attempt, text: string) => {
+	const read = (own: Attempt, child: Child, text: string) => {
 		own.output = (own.output + text).slice(-maxOutput);
-		if (attempt !== own) {
-			return;
-		}
-		if (!own.link) {
-			own.link = signInLink(own.output);
-			if (own.link) {
-				set({ phase: 'waiting', link: true });
+		const { stage } = own;
+		if ($is('Starting')(stage)) {
+			const link = signInLink(own.output, own.agent.signIn.hosts);
+			if (link) {
+				move(own, Waiting({ child, link }));
 			}
-		} else if (own.answered && /invalid code/i.test(plain(own.output))) {
+		} else if ($is('Sent')(stage) && /invalid code/i.test(plain(own.output))) {
 			// It asks again after a code that is not whole, and ends after one that is wrong.
-			own.answered = false;
-			set({ phase: 'waiting', link: true, error: 'That code is not complete. Copy the whole code from the browser.' });
+			move(own, Waiting({ child, link: stage.link, error: 'That code is not complete. Copy the whole code from the browser.' }));
 		}
 	};
 
+	/** Gives the stage it ends in. */
 	const run = Effect.fnUntraced(function* (own: Attempt, args: ReadonlyArray<string>) {
-		const child = yield* processes.start({ ...yield* host.launch, args });
-		own.child = child;
+		const child = yield* processes.start({ ...yield* agents.locate(own.agent), args, cwd: os.homedir() });
 		child.stdin.on('error', () => { /* it ended before it read the code */ });
 		for (const stream of [child.stdout, child.stderr]) {
 			stream.setEncoding('utf8');
-			stream.on('data', (text: string) => { read(own, text); });
+			stream.on('data', (text: string) => { read(own, child, text); });
 		}
 		const code = yield* exitOf(child).pipe(
 			Effect.onInterrupt(() => processes.stopTree(child, { grace: host.grace, alone })),
 			Effect.timeoutOption(host.timeout ?? 10 * 60_000));
 		if (Option.isNone(code)) {
-			return set({ phase: 'failed', error: 'The sign-in took too long. Start again to get a new link.' });
+			return Failed({ error: 'The sign-in took too long. Start again to get a new link.' });
 		}
 		if (code.value !== 0) {
-			return set({ phase: 'failed', error: own.answered ? 'That code did not work, or it expired. Start again to get a new one.' : reason(own.output) });
+			return Failed({ error: $is('Sent')(own.stage) ? 'That code did not work, or it expired. Start again to get a new one.' : reason(own.output) });
 		}
-		set({ phase: 'checking' });
-		const { signedIn, account } = yield* host.check;
-		return set(signedIn ? { phase: 'done', account } : { phase: 'failed', error: 'The sign-in ended, but the agent still says you are signed out.' });
-	}, Effect.catch(({ message }) => Effect.sync(() => { set({ phase: 'failed', error: message }); })));
+		move(own, Checking());
+		const [info] = yield* agents.detect([own.agent]);
+		return info?.signedIn ? Done({ account: info.account }) : Failed({ error: 'The sign-in ended, but the agent still says you are signed out.' });
+	}, Effect.catchDefect(defect => Effect.logError('A sign-in failed:', defect).pipe(Effect.as(Failed({ error: messageOf(defect) })))), Effect.catch(({ message }) => Effect.succeed(Failed({ error: message }))));
 
-	const start = Effect.fn('SignIn.start')(function* (args: ReadonlyArray<string>) {
-		if (!running) {
-			const own: Attempt = { output: '', answered: false };
-			attempt = own;
-			set({ phase: 'starting' });
-			running = yield* run(own, args).pipe(Effect.ensuring(Effect.sync(() => {
-				if (attempt === own) {
-					running = undefined;
-				}
-			})), Effect.forkIn(scope));
-		}
-		yield* Fiber.await(running);
-		return state;
+	const cancel = Effect.suspend(() => {
+		const ending = attempt;
+		attempt = undefined;
+		host.changed(idle);
+		return ending?.fiber ? Fiber.interrupt(ending.fiber) : Effect.void;
 	});
 
-	const link = () => (state.phase === 'waiting' ? attempt?.link : undefined);
+	const start = Effect.fn('SignIn.start')(function* (agent: SigningAgent, way?: string) {
+		if (attempt && attempt.agent.id !== agent.id) {
+			yield* cancel;
+		}
+		let own = attempt;
+		if (!own || $is('Done')(own.stage) || $is('Failed')(own.stage)) {
+			const { ways } = agent.signIn, { args } = ways.find(each => each.id === way) ?? ways[0];
+			const next: Attempt = { agent, stage: Starting(), output: '' };
+			own = attempt = next;
+			host.changed(stateOf(next));
+			next.fiber = yield* run(next, args).pipe(Effect.flatMap(stage => Effect.sync(() => { move(next, stage); })), Effect.forkIn(scope));
+		}
+		if (own.fiber) {
+			yield* Fiber.await(own.fiber);
+		}
+		return attempt === own ? stateOf(own) : idle;
+	});
 
 	const submit = (text: string) => {
-		const code = text.trim();
+		const code = text.trim(), stage = attempt?.stage;
 		// Two halves on one printable line: anything more could answer a question the user does not see.
-		if (!attempt?.child || !link() || code.length > maxCode || !/^[!-~]+$/.test(code) || !/^[^#]+#[^#]+$/.test(code)) {
+		if (!attempt || !stage || !$is('Waiting')(stage) || code.length > maxCode || !/^[!-~]+$/.test(code) || !/^[^#]+#[^#]+$/.test(code)) {
 			return false;
 		}
-		attempt.answered = true;
+		const { child, link } = stage;
 		attempt.output = '';
-		attempt.child.stdin.write(`${code}\n`);
-		set({ phase: 'checking' });
+		child.stdin.write(`${code}\n`);
+		move(attempt, Sent({ child, link }));
 		return true;
 	};
 
-	const cancel = Effect.suspend(() => {
-		const ending = running;
-		running = undefined;
-		attempt = undefined;
-		set({ phase: 'idle' });
-		return ending ? Fiber.interrupt(ending) : Effect.void;
-	});
-
 	const signIn: SignIn = {
-		get state() { return state; },
-		get link() { return link(); },
-		get pid() { return attempt?.child?.pid; },
+		get state() { return attempt ? stateOf(attempt) : idle; },
+		get link() { return attempt?.stage._tag === 'Waiting' ? attempt.stage.link : undefined; },
+		get pid() { return attempt && 'child' in attempt.stage ? attempt.stage.child.pid : undefined; },
 		start, submit, cancel,
 	};
 	return signIn;

@@ -1,4 +1,4 @@
-import { Context, Deferred, Effect, Layer, Option, Scope } from 'effect';
+import { Context, Data, Deferred, Effect, Layer, Option, Scope } from 'effect';
 import { makeAcpClient } from './acp.ts';
 import type { AcpClient } from './acp.ts';
 import { Agents } from './agents.ts';
@@ -7,6 +7,7 @@ import { AgentClosed, AgentRefused } from './errors.ts';
 import { Processes } from './processes.ts';
 import { capabilitiesOf, decodePermission, decodeUpdate, fieldsOf } from './protocol.ts';
 import type { Capabilities, Fields, Permission, PermissionOutcome, SessionUpdate } from './protocol.ts';
+import { makeShared } from './shared.ts';
 
 const protocolVersion = 1;
 /** How many updates to keep of a session that no chat has yet. */
@@ -24,47 +25,65 @@ export interface Session {
 export interface Connection {
 	readonly client: AcpClient;
 	readonly capabilities: Capabilities;
-	readonly attach: (id: string, session: Session) => Effect.Effect<void>;
+	/** Gives the session its updates and questions. Fails if the agent has ended. */
+	readonly attach: (id: string, session: Session) => Effect.Effect<void, AgentClosed>;
 	readonly detach: (id: string) => void;
 }
 export type ConnectionFailure = LaunchFailure | AgentClosed | AgentRefused;
 
-const disposeAll = (ending: ReadonlyArray<AcpClient>) => Effect.forEach(ending, client => client.dispose(), { concurrency: 'unbounded', discard: true });
+/** Where an agent is. One that ended has no stage. */
+type Stage = Data.TaggedEnum<{
+	/** Its command is looked up, or its adapter installed. */
+	Launching: { readonly stopped: Deferred.Deferred<never, AgentClosed> };
+	/** It says hello, or serves its chats. */
+	Started: { readonly client: AcpClient };
+}>;
+const { Launching, Started, $match } = Data.taggedEnum<Stage>();
+
+const restarted = () => new AgentClosed({ message: 'The agent was restarted, so this ended early.', reason: 'restarted' });
+const disposed = () => new AgentClosed({ message: 'The agent was closed.', reason: 'disposed' });
 
 /** One running process per agent, shared by its chats. */
 export class Connections extends Context.Service<Connections, {
 	/** Starts the agent, or joins the one that runs or starts. A caller that is interrupted does not end it for the others. */
 	readonly get: (agent: Agent, cwd: string, onProgress: Progress) => Effect.Effect<Connection, ConnectionFailure>;
-	/** Ends one agent, so its chats start it again when they need it. */
+	/** Ends one agent, also while it starts, so its chats start it again when they need it. */
 	readonly stop: (agentId: string) => Effect.Effect<void>;
-	/** Ends all of them. */
+	/** The same for all of them. */
+	readonly restart: Effect.Effect<void>;
+	/** Ends all of them for good. */
 	readonly dispose: Effect.Effect<void>;
-	/** Every started process with its agent's id, those that still say hello included. */
-	readonly clients: ReadonlyMap<AcpClient, string>;
+	/** The processes that run, those that still say hello included. */
+	readonly clients: () => ReadonlyArray<AcpClient>;
 }>()('wanda/Connections') {
 	static readonly layer = ({ version }: { readonly version: string }) => Layer.effect(Connections, Effect.gen(function* () {
 		const agents = yield* Agents;
 		const processes = yield* Processes;
 		const scope = yield* Effect.scope;
-		type Running = Deferred.Deferred<Connection, ConnectionFailure>;
-		const running = new Map<string, Running>();
-		const clients = new Map<AcpClient, string>();
-		let disposals = 0;
+		const running = makeShared<Connection, ConnectionFailure>(scope, { keep: true });
+		const stages = new Map<string, Stage>();
 
-		const forget = (id: string, own: Running) => Effect.sync(() => {
-			if (running.get(id) === own) {
-				running.delete(id);
+		/** The next chat that needs the agent starts it again. A stage that is over already changes nothing. */
+		const leave = (id: string, stage: Stage | undefined) => {
+			if (stage && stages.get(id) === stage) {
+				stages.delete(id);
+				running.forget(id);
 			}
+		};
+		const end = (id: string, error: AgentClosed) => Effect.suspend(() => {
+			const stage = stages.get(id);
+			leave(id, stage);
+			return stage ? $match(stage, { Launching: ({ stopped }) => Effect.asVoid(Deferred.fail(stopped, error)), Started: ({ client }) => client.dispose(error) }) : Effect.void;
 		});
+		const endAll = (error: AgentClosed) => Effect.suspend(() => Effect.forEach([...stages.keys()], id => end(id, error), { concurrency: 'unbounded', discard: true }));
 
-		const start = Effect.fnUntraced(function* (agent: Agent, cwd: string, onProgress: Progress, own: Running) {
-			const before = disposals;
-			const launch = yield* agents.launch(agent, cwd, onProgress);
-			if (before !== disposals) {
-				return yield* new AgentClosed({ message: 'The agent was closed.', reason: 'disposed' });
-			}
+		const start = Effect.fnUntraced(function* (agent: Agent, cwd: string, onProgress: Progress) {
+			const stopped = yield* Deferred.make<never, AgentClosed>(), launching = Launching({ stopped });
+			stages.set(agent.id, launching);
+			const launch = yield* Effect.raceFirst(agents.launch(agent, cwd, onProgress), Deferred.await(stopped)).pipe(Effect.onError(() => Effect.sync(() => { leave(agent.id, launching); })));
 			yield* onProgress(`Starting ${agent.name}`);
 			const sessions = new Map<string, Session>(), early = new Map<string, ReadonlyArray<SessionUpdate>>();
+			let ended: AgentClosed | undefined, stage: Stage = launching;
 
 			const onNotification = Effect.fnUntraced(function* (method: string, params: Fields) {
 				if (method !== 'session/update') {
@@ -104,15 +123,23 @@ export class Connections extends Context.Service<Connections, {
 			const client: AcpClient = yield* makeAcpClient(launch, {
 				onNotification, onRequest,
 				onExit: Effect.fnUntraced(function* (error) {
-					clients.delete(client);
-					yield* forget(agent.id, own);
+					ended = error;
+					leave(agent.id, stage);
 					for (const session of sessions.values()) {
 						session.onDisconnect();
 					}
 					yield* Effect.logInfo(`${agent.name}: ${error.message}`);
 				}),
 			}).pipe(Effect.provideService(Scope.Scope, scope), Effect.provideService(Processes, processes));
-			clients.set(client, agent.id);
+			if (ended) {
+				return yield* ended;
+			}
+			if (stages.get(agent.id) !== launching) {
+				yield* client.close(disposed());
+				return yield* Deferred.await(stopped);
+			}
+			stage = Started({ client });
+			stages.set(agent.id, stage);
 
 			const info = yield* client.request('initialize', {
 				protocolVersion, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'wanda', title: 'Wanda', version },
@@ -123,40 +150,30 @@ export class Connections extends Context.Service<Connections, {
 					({ protocolVersion: theirs }) => theirs === protocolVersion,
 					() => new AgentClosed({ message: `${agent.name} speaks another version of the Agent Client Protocol than Wanda. Update ${agent.name} or Wanda.`, reason: 'version' })),
 				Effect.tapError(error => client.close(error._tag === 'AgentClosed' ? error : new AgentClosed({ message: error.message, reason: 'invalid' }))),
-				Effect.onInterrupt(() => client.close(new AgentClosed({ message: 'The agent was closed.', reason: 'disposed' }))));
+				Effect.onInterrupt(() => client.close(disposed())));
 
 			const connection: Connection = {
 				client, capabilities: capabilitiesOf(info['agentCapabilities']),
 				attach: Effect.fnUntraced(function* (id, session) {
+					if (ended) {
+						return yield* ended;
+					}
 					sessions.set(id, session);
 					const updates = early.get(id) ?? [];
 					early.delete(id);
 					yield* Effect.forEach(updates, update => session.onUpdate(update), { discard: true });
+					return undefined;
 				}),
 				detach: id => { sessions.delete(id); },
 			};
 			return connection;
 		});
 
-		const get = Effect.fn('Connections.get')(function* (agent: Agent, cwd: string, onProgress: Progress) {
-			const existing = running.get(agent.id);
-			if (existing) {
-				return yield* Deferred.await(existing);
-			}
-			const own: Running = yield* Deferred.make<Connection, ConnectionFailure>();
-			running.set(agent.id, own);
-			yield* start(agent, cwd, onProgress, own).pipe(Effect.onError(() => forget(agent.id, own)), Deferred.into(own), Effect.forkIn(scope));
-			return yield* Deferred.await(own);
-		});
-
-		const stop = Effect.fn('Connections.stop')((agentId: string) => disposeAll([...clients].flatMap(([client, id]) => (id === agentId ? [client] : []))));
-		const dispose = Effect.suspend(() => {
-			disposals++;
-			running.clear();
-			return disposeAll([...clients.keys()]);
-		});
+		const get = Effect.fn('Connections.get')((agent: Agent, cwd: string, onProgress: Progress) => running.run(agent.id, start(agent, cwd, onProgress)));
+		const stop = Effect.fn('Connections.stop')((agentId: string) => end(agentId, restarted()));
+		const dispose = endAll(disposed());
 		yield* Effect.addFinalizer(() => dispose);
 
-		return Connections.of({ get, stop, dispose, clients });
+		return Connections.of({ get, stop, restart: endAll(restarted()), dispose, clients: () => [...stages.values()].flatMap(stage => (stage._tag === 'Started' ? [stage.client] : [])) });
 	}));
 }

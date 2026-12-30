@@ -1,7 +1,8 @@
 // The parts of the Agent Client Protocol the chat reads. A field left out or null is fine; one of the wrong type is not.
 import { Option, Schema } from 'effect';
 
-const maybe = <S extends Schema.Constraint>(schema: S) => Schema.optional(Schema.NullOr(schema));
+/** A field that can be left out or null. */
+export const maybe = <S extends Schema.Constraint>(schema: S) => Schema.optional(Schema.NullOr(schema));
 /** Read where it is used, because agents differ in it. */
 const any = Schema.optional(Schema.Unknown);
 

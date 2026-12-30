@@ -1,9 +1,9 @@
 // What a chat is made of, as the panel draws it and as its file keeps it.
 import { Option, Schema } from 'effect';
+import { maybe } from './protocol.ts';
 import type { PermissionOutcome } from './protocol.ts';
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-const maybe = <S extends Schema.Constraint>(schema: S) => Schema.optional(Schema.NullOr(schema));
 
 const FileRef = Schema.Struct({ uri: Schema.String, name: Schema.String, range: Schema.optional(Schema.String) });
 const Image = Schema.Struct({ mimeType: Schema.String, data: Schema.String });
@@ -59,13 +59,16 @@ export type SavedThread = typeof SavedThread.Type;
 /** The items of a saved chat. One that cannot be read does not take the others with it. */
 export const savedItems = (saved: SavedThread): Array<Item> => (saved.items ?? []).flatMap((item): Array<Item> => Option.toArray(decodeItem(item)));
 
+/** Whether the agent still works on a step. */
+export const unfinished = ({ status }: Pick<ToolItem, 'status'>) => status === 'pending' || status === 'in_progress';
+
 /** Ends what a finished or interrupted turn left open. Returns whether the item changed. */
 export function settle(item: Item) {
 	if (item.k === 'thought' && !item.end) {
 		item.end = Date.now();
 		return true;
 	}
-	if (item.k === 'tool' && (item.ask || item.status === 'pending' || item.status === 'in_progress')) {
+	if (item.k === 'tool' && (item.ask || unfinished(item))) {
 		delete item.ask;
 		item.status = 'cancelled';
 		return true;

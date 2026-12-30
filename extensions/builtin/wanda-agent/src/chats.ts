@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Effect, Option, Schema, Semaphore } from 'effect';
+import { Cause, Effect, Option, Schema, Semaphore } from 'effect';
 import type { Memento } from 'vscode';
-import { editor, stored } from './editor.ts';
+import { editor, showError, stored } from './editor.ts';
 import { file } from './files.ts';
 import { decodeSavedThread } from './items.ts';
 import type { Thread } from './thread.ts';
@@ -20,6 +20,9 @@ export const makeChats = Effect.fnUntraced(function* (folder: string, state: Mem
 	// One change at a time, in the order they were asked for.
 	const turn = yield* Semaphore.make(1);
 	let entries: ReadonlyArray<Entry> = (stored(state, 'threads', decodeList) ?? []).flatMap(entry => Option.toArray(decodeEntry(entry)));
+
+	/** Whether the user knows that saving fails: each turn saves twice, so telling them once is enough. */
+	let told = false;
 
 	const fileOf = (id: string) => path.join(folder, `${path.basename(id)}.json`);
 	const removeFile = (id: string) => file(() => fs.promises.rm(fileOf(id), { force: true }));
@@ -40,13 +43,22 @@ export const makeChats = Effect.fnUntraced(function* (folder: string, state: Mem
 	});
 
 	/** Saves a chat as it is when its turn comes, if it is still `wanted` then. Does not wait for it, and it goes on when the caller, or the window, ends. */
-	const save = (thread: Thread, wanted: () => boolean, saved: () => void) => Effect.suspend(() => (wanted() ? write(thread).pipe(Effect.andThen(Effect.sync(saved))) : Effect.void)).pipe(
-		Effect.catch(({ message }) => Effect.logWarning(`Saving a chat failed: ${message}`)),
+	const save = (thread: Thread, wanted: () => boolean, saved: () => void) => Effect.suspend(() => (wanted() ? write(thread).pipe(Effect.andThen(Effect.sync(() => {
+		told = false;
+		saved();
+	}))) : Effect.void)).pipe(
+		Effect.catch(error => Effect.logWarning('Saving a chat failed:', Cause.fail(error)).pipe(Effect.andThen(Effect.suspend(() => {
+			const tell = !told;
+			told = true;
+			return tell ? showError(`Wanda could not save this chat, so it is lost when the window closes. ${error.message}`) : Effect.void;
+		})))),
 		effect => turn.withPermit(effect), Effect.uninterruptible, Effect.forkIn(scope, { startImmediately: true }), Effect.asVoid);
 
 	const read = Effect.fn('Chats.read')(function* (id: string) {
-		return decodeSavedThread(yield* file(() => fs.promises.readFile(fileOf(id), 'utf8')));
-	}, Effect.catch(() => Effect.succeedNone));
+		const saved = decodeSavedThread(yield* file(() => fs.promises.readFile(fileOf(id), 'utf8')));
+		yield* Option.isNone(saved) ? Effect.logWarning(`Opening a chat failed: ${fileOf(id)} is not a chat`) : Effect.void;
+		return saved;
+	}, Effect.catch(error => Effect.logWarning('Opening a chat failed:', Cause.fail(error)).pipe(Effect.andThen(Effect.succeedNone))));
 
 	const remove = Effect.fn('Chats.remove')(function* (id: string) {
 		entries = without(id);

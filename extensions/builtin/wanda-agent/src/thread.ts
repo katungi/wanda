@@ -1,44 +1,45 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Deferred, Effect, Fiber, Option, Schema } from 'effect';
+import { Cause, Deferred, Effect, Fiber, Option, Schema } from 'effect';
 import type { Context, Scope } from 'effect';
 import type { Agent } from './agents.ts';
+import { Changes } from './changes.ts';
 import type { Connection, Connections, Session } from './connections.ts';
 import { summarize } from './diff.ts';
 import { AgentClosed, AgentMissing, ChatError, messageOf } from './errors.ts';
 import type { ChatFailure } from './errors.ts';
-import { file } from './files.ts';
-import { cancelled, savedItems, settle } from './items.ts';
-import type { Change, Item, Message, SavedThread, ToolItem } from './items.ts';
+import { cancelled, savedItems, settle, unfinished } from './items.ts';
+import type { Item, Message, SavedThread, ToolItem } from './items.ts';
 import { carried, followsUser, unrestricted } from './preferences.ts';
 import type { Option as Picker, Preferences } from './preferences.ts';
 import { decodeConfigOption, decodeModes, fieldsOf, isContent, isDiff, isFields, textOf } from './protocol.ts';
 import type { ChunkUpdate, Permission, PermissionOutcome, SessionUpdate, ToolUpdate } from './protocol.ts';
+import { makeShared } from './shared.ts';
+import type { Shared } from './shared.ts';
+import { plain } from './text.ts';
 
 const maxOutput = 40_000;
-const maxTrackedFile = 2 << 20;
 /** How long an agent may take to end its turn once asked. */
 const defaultStopTimeout = 15_000;
+/** How long it may take to open a session, or to take over a choice. */
+const defaultStartTimeout = 60_000;
 /** The code of the protocol for an agent that is signed out. */
 const authRequired = -32000;
 
-/** The text of a file, null if there is none, undefined if it cannot be known. */
-const readText = (name: string) => file(async () => {
-	const stat = await fs.promises.stat(name);
-	return stat.isFile() && stat.size <= maxTrackedFile ? await fs.promises.readFile(name, 'utf8') : undefined;
-}).pipe(Effect.catch(({ code }) => Effect.succeed(code === 'ENOENT' ? null : undefined)));
+/** Names the picker made from the protocol's older session modes. Saved choices have it too. */
+const sessionModes = '$mode';
 
 const decodeReported = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ message: Schema.String }) })));
 
 const stopNotes = new Map<unknown, string>([['max_tokens', 'The agent reached its output limit.'], ['max_turn_requests', 'The agent reached its step limit.'], ['refusal', 'The agent declined to continue.']]);
 
-/** What of a chat changed: one of its items, or `state` for all that surrounds them. */
-export type Changed = 'item' | 'state' | 'commands' | 'changes';
+/** What of a chat changed: one of its items, `options` for its pickers, or `state` for all else that surrounds them. */
+export type Changed = 'item' | 'state' | 'options' | 'commands' | 'changes';
 
 export interface ThreadHost {
 	readonly cwd: string | undefined;
 	readonly stopTimeout?: number;
+	readonly startTimeout?: number;
 	readonly trusted: () => boolean;
 	readonly agent: (id: string | undefined) => Agent | undefined;
 	readonly preferences: (agentId: string) => Preferences;
@@ -54,11 +55,23 @@ export interface ThreadServices {
 	readonly scope: Scope.Scope;
 }
 
-interface RawDiff {
-	readonly path: string;
-	readonly old: string | null;
-	readonly new: string;
+/** A session the agent has. */
+interface Opened {
+	readonly connection: Connection;
+	readonly id: string;
 }
+
+/** One message and what the agent does with it. */
+interface Turn {
+	readonly message: Message;
+	/** Done once the turn has to end. */
+	readonly stop: Deferred.Deferred<void>;
+	/** Why it has to: `next` sends the message that waits, `end` keeps it back. */
+	stopped?: 'end' | 'next';
+	/** The session that got the message. */
+	asked?: Opened;
+}
+const turnOf = (message: Message): Turn => ({ message, stop: Deferred.makeUnsafe() });
 
 /** One chat: turns what an agent sends into the items the panel draws, and remembers what its edits replaced. */
 export class Thread implements Session {
@@ -68,32 +81,19 @@ export class Thread implements Session {
 	title: string;
 	updated: number;
 	readonly items: Array<Item>;
-	readonly changes: Map<string, Change>;
+	readonly changes: Changes;
 	readonly queue: Array<Message> = [];
 	readonly permissions = new Map<string, Deferred.Deferred<PermissionOutcome>>();
-	running = false;
-	/** The agent has the message. */
-	prompting = false;
-	sendNext = false;
 	options: ReadonlyArray<Picker> = [];
 	commands: ReadonlyArray<{ readonly name: string; readonly description: string }> = [];
 	usage: { readonly used: number | null | undefined; readonly size: number } | undefined;
 	progress = '';
-	/** Lets a turn go on without the agent it waits for. */
-	abandon: Deferred.Deferred<void> | undefined;
 
-	private modes: Pick<Picker, 'value' | 'values'> | undefined;
-	private ready: Fiber.Fiber<void, ChatFailure> | undefined;
-	private connection: Connection | undefined;
-	private replaying = false;
-	private stopping = false;
-	private stopTimer: Fiber.Fiber<void> | undefined;
-	/** The files as they were when the agent said it would change them. */
-	private readonly early = new Map<string, Fiber.Fiber<string | null | undefined>>();
-	private readonly originals = new Map<string, string | null>();
-	/** The edits of each step that is not done. */
-	private readonly raw = new Map<string, ReadonlyArray<RawDiff>>();
-	private settling: Fiber.Fiber<void> | undefined;
+	/** The turn that runs, or that is about to. */
+	private turn: Turn | undefined;
+	/** Set once the agent has the session, and until it ends. */
+	private session: Opened | undefined;
+	private readonly opening: Shared<Opened, ChatFailure>;
 
 	private readonly host: ThreadHost;
 	private readonly connections: Context.Service.Shape<typeof Connections>;
@@ -104,44 +104,33 @@ export class Thread implements Session {
 		this.host = host;
 		this.connections = connections;
 		this.scope = scope;
+		this.opening = makeShared(scope, { keep: true });
 		this.id = saved.id;
 		this.agentId = saved.agentId ?? undefined;
 		this.sessionId = saved.sessionId ?? undefined;
 		this.title = saved.title ?? '';
 		this.updated = saved.updated ?? Date.now();
 		this.items = savedItems(saved);
-		this.changes = new Map((saved.changes ?? []).map(([name, change]) => [name, { ...change }]));
+		this.changes = new Changes(saved.changes ?? [], scope, () => { host.changed(this, 'changes'); });
 		this.items.forEach(settle);
 	}
 
 	toJSON(): SavedThread {
-		return { id: this.id, agentId: this.agentId, sessionId: this.sessionId, title: this.title, updated: this.updated, items: this.items, changes: [...this.changes] };
+		return { id: this.id, agentId: this.agentId, sessionId: this.sessionId, title: this.title, updated: this.updated, items: this.items, changes: this.changes.toJSON() };
 	}
 
 	get empty() {
 		return !this.items.length;
 	}
+	/** Also between a turn and the one of the message that waited for it. */
+	get running() {
+		return this.turn !== undefined;
+	}
 
 	// Sessions
 
 	/** Starts or reopens the agent's session once. A caller that is interrupted does not end it for the others. */
-	readonly ensure = Effect.gen({ self: this }, function* () {
-		if (this.ready) {
-			return yield* Fiber.join(this.ready);
-		}
-		const own: Fiber.Fiber<void, ChatFailure> = yield* this.open.pipe(
-			Effect.onError(() => Effect.sync(() => {
-				if (this.ready === own) {
-					this.ready = undefined;
-				}
-				if (!this.ready) {
-					this.setProgress('');
-				}
-			})),
-			Effect.forkIn(this.scope));
-		this.ready = own;
-		return yield* Fiber.join(own);
-	});
+	readonly ensure = Effect.suspend(() => this.opening.run('session', this.open));
 
 	private readonly open = Effect.gen({ self: this }, function* () {
 		const { cwd } = this.host;
@@ -161,39 +150,66 @@ export class Thread implements Session {
 		if (this.sessionId && !reopened && !this.empty) {
 			this.push({ k: 'note', text: `${agent.name} could not reopen this chat, so it continues without the earlier messages.` });
 		}
-		const session = reopened ?? fieldsOf(yield* connection.client.request('session/new', { cwd, mcpServers: [] }));
-		const sessionId = reopened ? this.sessionId : session['sessionId'];
-		if (typeof sessionId !== 'string') {
+		const config = reopened ?? (yield* this.begin(connection, cwd));
+		const id = reopened ? this.sessionId : config['sessionId'];
+		if (typeof id !== 'string') {
 			return yield* new ChatError({ message: `${agent.name} did not start a chat.` });
 		}
-		this.connection = connection;
-		this.sessionId = sessionId;
-		this.setConfig(session);
-		yield* connection.attach(sessionId, this);
-		const { mode } = this;
-		for (const [id, value] of carried(this.host.preferences(agent.id), mode?.id === '$mode' ? [...this.options, mode] : this.options)) {
-			yield* Effect.ignore(this.choose(id, value)); // The agent can have dropped this choice.
+		yield* connection.attach(id, this).pipe(Effect.onError(() => this.leave({ connection, id })));
+		const session: Opened = { connection, id };
+		this.session = session;
+		this.sessionId = id;
+		this.setConfig(config);
+		for (const [option, value] of carried(this.host.preferences(agent.id), this.options)) {
+			// The agent can have dropped this choice.
+			yield* this.choose(option, value).pipe(Effect.catch(error => Effect.logWarning(`${agent.name}: the saved choice of ${option} was not taken over:`, Cause.fail(error))));
 		}
 		this.setProgress('');
-		return undefined;
+		return session;
+	}).pipe(Effect.onError(() => Effect.sync(() => { this.setProgress(''); })));
+
+	/** Asks the agent for a new session. One that arrives after the chat was closed is closed too. */
+	private readonly begin = Effect.fnUntraced({ self: this }, function* (connection: Connection, cwd: string) {
+		const asked = yield* this.request(connection, 'session/new', { cwd, mcpServers: [] }).pipe(Effect.forkIn(this.scope, { startImmediately: true }));
+		return yield* Fiber.join(asked).pipe(Effect.onInterrupt(() => Fiber.join(asked).pipe(
+			Effect.flatMap(({ sessionId: id }) => typeof id === 'string' ? this.leave({ connection, id }) : Effect.void),
+			Effect.ignore,
+			Effect.forkIn(this.scope))));
 	});
 
 	/** Asks the agent for a session it had before. Undefined if it does not have it. */
 	private readonly reopen = Effect.fnUntraced({ self: this }, function* (connection: Connection, sessionId: string, cwd: string) {
-		const { client, capabilities } = connection;
+		const { capabilities } = connection;
 		if (!capabilities.resume && !capabilities.loadSession) {
 			return undefined;
 		}
-		this.replaying = true; // `session/load` sends the old messages again; they are already here.
 		yield* connection.attach(sessionId, this);
-		return yield* client.request(capabilities.resume ? 'session/resume' : 'session/load', { sessionId, cwd, mcpServers: [] }).pipe(
-			Effect.map(fieldsOf),
-			Effect.catch(() => Effect.sync(() => {
-				connection.detach(sessionId);
-				return undefined;
-			})),
-			Effect.ensuring(Effect.sync(() => { this.replaying = false; })));
+		return yield* this.request(connection, capabilities.resume ? 'session/resume' : 'session/load', { sessionId, cwd, mcpServers: [] }).pipe(
+			Effect.onInterrupt(() => this.leave({ connection, id: sessionId })),
+			Effect.onError(() => Effect.sync(() => { connection.detach(sessionId); })),
+			// Any other failure can be over the next time, so the chat keeps its session.
+			Effect.catchTag('AgentRefused', error => error.code === authRequired ? Effect.fail(error) : Effect.logWarning('Reopening a chat failed:', Cause.fail(error)).pipe(Effect.as(undefined))));
 	});
+
+	/** Ends a session. The agent goes on for its other chats. */
+	private leave({ connection: { client, capabilities, detach }, id }: Opened) {
+		detach(id);
+		return capabilities.close ? this.request({ client }, 'session/close', { sessionId: id }).pipe(Effect.ignore, Effect.forkIn(this.scope, { startImmediately: true }), Effect.asVoid) : Effect.void;
+	}
+
+	/** For all but a prompt, which takes as long as it takes. */
+	private request({ client }: Pick<Connection, 'client'>, method: string, params: object) {
+		return client.request(method, params).pipe(
+			Effect.timeoutOrElse({
+				duration: this.host.startTimeout ?? defaultStartTimeout,
+				orElse: () => Effect.fail(new ChatError({ message: `${this.name} did not answer in time. Send the message again, or restart it with Restart Agents.` })),
+			}),
+			Effect.map(fieldsOf));
+	}
+
+	private get name() {
+		return this.host.agent(this.agentId)?.name ?? 'The agent';
+	}
 
 	private setProgress(text: string) {
 		if (this.progress !== text) {
@@ -203,65 +219,48 @@ export class Thread implements Session {
 	}
 
 	private setConfig({ configOptions, modes }: { readonly configOptions?: unknown; readonly modes?: unknown }) {
-		if (Array.isArray(configOptions)) {
-			this.options = configOptions.flatMap((given: unknown) => Option.toArray(decodeConfigOption(given))).map((option): Picker => ({
-				id: option.id, name: option.name ?? undefined, category: option.category ?? undefined, value: typeof option.currentValue === 'string' ? option.currentValue : undefined,
-				values: (option.options ?? []).flatMap(each => ('options' in each ? each.options.map(inner => ({ ...inner, group: each.name ?? undefined })) : [{ ...each, group: undefined }]))
-					.map(({ value, name, description, group }) => ({ value, name: name ?? undefined, description: description ?? undefined, group })),
-			}));
-		}
-		const decoded = decodeModes(modes);
-		if (Option.isSome(decoded)) {
-			const { currentModeId, availableModes } = decoded.value;
-			this.modes = { value: currentModeId, values: availableModes.map(({ id, name, description }) => ({ value: id, name: name ?? undefined, description: description ?? undefined })) };
-		}
-		this.host.changed(this, 'state');
+		const older = Option.match(decodeModes(modes), {
+			onNone: () => this.options.find(option => option.id === sessionModes),
+			onSome: ({ currentModeId, availableModes }): Picker => ({
+				id: sessionModes, name: 'Mode', category: 'mode', value: currentModeId, values: availableModes.map(({ id, name, description }) => ({ value: id, name: name ?? undefined, description: description ?? undefined })),
+			}),
+		});
+		const options = Array.isArray(configOptions) ? configOptions.flatMap((given: unknown) => Option.toArray(decodeConfigOption(given))).map((option): Picker => ({
+			id: option.id, name: option.name ?? undefined, category: option.category ?? undefined, value: typeof option.currentValue === 'string' ? option.currentValue : undefined,
+			values: (option.options ?? []).flatMap(each => ('options' in each ? each.options.map(inner => ({ ...inner, group: each.name ?? undefined })) : [{ ...each, group: undefined }]))
+				.map(({ value, name, description, group }) => ({ value, name: name ?? undefined, description: description ?? undefined, group })),
+		})) : this.options.filter(option => option.id !== sessionModes);
+		// An agent can offer its modes both ways, for older clients.
+		this.options = older && !options.some(option => option.category === 'mode') ? [...options, older] : options;
+		this.host.changed(this, 'options');
 	}
 
-	/** The mode picker: a `mode` option where the agent has one, otherwise the protocol's older session modes. */
 	get mode(): Picker | undefined {
-		return this.options.find(option => option.category === 'mode') ?? (this.modes && { id: '$mode', name: 'Mode', category: 'mode', ...this.modes });
+		return this.options.find(option => option.category === 'mode');
 	}
-
-	private picker(id: string) {
-		return id === '$mode' ? this.mode : this.options.find(option => option.id === id);
-	}
-
-	/** The connection of a session that is open. */
-	private readonly connected = Effect.suspend(() => (this.connection ? Effect.succeed(this.connection) : Effect.fail(new ChatError({ message: 'The agent stopped.' }))));
 
 	/** Gives the choice to the agent. Undefined if there was nothing to change. */
 	private readonly choose = Effect.fnUntraced({ self: this }, function* (id: string, value: string) {
-		const option = this.picker(id), choice = option?.values.find(candidate => candidate.value === value);
+		const option = this.options.find(each => each.id === id), choice = option?.values.find(candidate => candidate.value === value);
 		if (!option || !choice || option.value === value) {
 			return undefined;
 		}
-		const { client } = yield* this.connected;
-		if (id === '$mode') {
-			yield* client.request('session/set_mode', { sessionId: this.sessionId, modeId: value });
-			this.setMode(value);
-		} else {
-			const result = yield* client.request('session/set_config_option', { sessionId: this.sessionId, configId: id, value });
-			option.value = value;
-			this.setConfig(fieldsOf(result));
+		const { session } = this;
+		if (!session) {
+			return yield* new ChatError({ message: 'The agent stopped.' });
 		}
+		const { connection, id: sessionId } = session;
+		const result = yield* id === sessionModes
+			? this.request(connection, 'session/set_mode', { sessionId, modeId: value })
+			: this.request(connection, 'session/set_config_option', { sessionId, configId: id, value });
+		option.value = value;
+		this.setConfig(result);
 		return { option, choice };
 	});
 
-	private setMode(value: string) {
-		const { mode } = this;
-		if (mode) {
-			mode.value = value;
-			if (this.modes) {
-				this.modes.value = value;
-			}
-			this.host.changed(this, 'state');
-		}
-	}
-
 	/** A choice of the user, which later chats take over. */
 	readonly configure = Effect.fn('Thread.configure')({ self: this }, function* (id: string, value: string) {
-		const option = this.picker(id);
+		const option = this.options.find(each => each.id === id);
 		if (!option || option.value === value || !option.values.some(candidate => candidate.value === value)) {
 			return;
 		}
@@ -289,32 +288,24 @@ export class Thread implements Session {
 
 	/** Runs the turn of a message, then those of the messages that wait. */
 	readonly run = Effect.fn('Thread.run')({ self: this }, function* (message: Message) {
-		for (let next: Message | undefined = message; next;) {
-			next = yield* this.turn(next);
+		for (let turn: Turn | undefined = turnOf(message); turn;) {
+			this.turn = turn;
+			turn = yield* this.take(turn);
 		}
 	});
 
-	/** Gives the message to send next. */
-	private readonly turn = Effect.fnUntraced({ self: this }, function* (message: Message) {
-		this.running = true;
-		this.stopping = false;
+	/** Gives the turn that comes next. */
+	private readonly take = Effect.fnUntraced({ self: this }, function* (turn: Turn) {
+		const { message } = turn;
 		this.updated = Date.now();
 		this.title ||= (message.text.trim().split('\n')[0] || 'Image').slice(0, 80);
 		this.push({ k: 'user', text: message.text, files: message.files.map(({ uri, name, range }) => ({ uri, name, range })), images: message.images });
 		this.host.changed(this, 'state');
 		yield* this.host.save(this);
-		const failed = yield* this.ask(message).pipe(
-			Effect.catchDefect(defect => Effect.fail(new ChatError({ message: messageOf(defect) }))),
-			Effect.match({ onSuccess: () => false, onFailure: error => this.failed(error) }));
-		this.abandon = undefined;
-		this.prompting = false;
-		if (this.stopTimer) {
-			yield* Fiber.interrupt(this.stopTimer);
-			this.stopTimer = undefined;
-		}
-		if (this.settling) {
-			yield* Fiber.await(this.settling);
-		}
+		const held = yield* this.ask(turn).pipe(
+			Effect.catchDefect(defect => Effect.logError('A turn failed:', Cause.die(defect)).pipe(Effect.andThen(new ChatError({ message: messageOf(defect) })))),
+			Effect.match({ onSuccess: () => false, onFailure: error => this.failed(turn, error) }));
+		yield* this.changes.settled;
 		yield* this.cancelQuestions;
 		this.items.forEach((item, i) => {
 			if (settle(item)) {
@@ -322,26 +313,27 @@ export class Thread implements Session {
 			}
 		});
 		this.updated = Date.now();
-		const next = failed || (this.stopping && !this.sendNext) ? undefined : this.queue.shift();
-		this.sendNext = false;
-		this.running = next !== undefined;
+		const waiting = held || turn.stopped === 'end' ? undefined : this.queue.shift(), next = waiting && turnOf(waiting);
+		this.turn = next; // Right away, so that stopping now stops that one.
 		this.host.changed(this, 'state');
 		yield* this.host.save(this);
 		return next;
 	});
 
-	private readonly ask = Effect.fnUntraced({ self: this }, function* (message: Message) {
+	private readonly ask = Effect.fnUntraced({ self: this }, function* (turn: Turn) {
 		// Nothing was asked of the agent yet, so stopping need not wait until it runs.
-		const abandon = yield* Deferred.make<void>();
-		this.abandon = abandon;
-		yield* Effect.raceFirst(this.ensure, Deferred.await(abandon));
-		this.abandon = undefined;
-		if (this.stopping) {
+		const session = yield* Effect.raceFirst(this.ensure, Deferred.await(turn.stop));
+		if (!session || turn.stopped) {
 			return;
 		}
-		const connection = yield* this.connected;
-		this.prompting = true;
-		const { stopReason } = fieldsOf(yield* connection.client.request('session/prompt', { sessionId: this.sessionId, prompt: promptOf(message, connection) }));
+		const { connection, id } = session, { client } = connection;
+		turn.asked = session;
+		// Its process is all that is left to stop, which its other chats share: they hear why.
+		const closing = yield* Deferred.await(turn.stop).pipe(
+			Effect.andThen(Effect.sleep(this.host.stopTimeout ?? defaultStopTimeout)),
+			Effect.andThen(Effect.suspend(() => client.close(new AgentClosed({ message: `${this.name} did not stop when asked, so Wanda closed it. It starts again with your next message.`, reason: 'unresponsive' })).pipe(Effect.forkIn(this.scope)))),
+			Effect.forkChild);
+		const { stopReason } = fieldsOf(yield* client.request('session/prompt', { sessionId: id, prompt: promptOf(turn.message, connection) }).pipe(Effect.ensuring(Fiber.interrupt(closing))));
 		const note = stopNotes.get(stopReason);
 		if (note) {
 			this.push({ k: 'note', text: note });
@@ -349,38 +341,35 @@ export class Thread implements Session {
 	});
 
 	/** Says why a turn ended early. Returns whether that keeps the next message back. */
-	private failed(error: ChatFailure) {
-		if (error._tag === 'AgentClosed' && error.reason === 'disposed') {
+	private failed({ stopped }: Turn, error: ChatFailure) {
+		const reason = error._tag === 'AgentClosed' ? error.reason : undefined;
+		if (reason === 'disposed') {
 			return true;
 		}
-		if (this.stopping) {
+		if (stopped || reason === 'restarted') {
 			// The user asked for the end, so a message to send next still goes out.
 			this.push({ k: 'note', text: error.message });
-			return false;
+			return !stopped;
 		}
 		this.fail(error);
 		return true;
 	}
 
-	/** Ends the turn. */
-	readonly stop = Effect.gen({ self: this }, function* () {
-		if (!this.running) {
+	private readonly halt = Effect.fnUntraced({ self: this }, function* (why: 'end' | 'next') {
+		const { turn } = this;
+		if (!turn) {
 			return;
 		}
-		this.stopping = true;
+		turn.stopped = why;
 		yield* this.cancelQuestions;
-		if (this.abandon) {
-			yield* Deferred.succeed(this.abandon, undefined);
-		}
-		if (this.prompting && this.connection) {
-			const { client } = this.connection;
-			yield* client.notify('session/cancel', { sessionId: this.sessionId });
-			// Its process is all that is left to stop, which its other chats share: they hear why.
-			const name = this.host.agent(this.agentId)?.name ?? 'The agent';
-			this.stopTimer ??= yield* client.close(new AgentClosed({ message: `${name} did not stop when asked, so Wanda closed it. It starts again with your next message.`, reason: 'unresponsive' })).pipe(
-				Effect.delay(this.host.stopTimeout ?? defaultStopTimeout), Effect.forkIn(this.scope));
+		yield* Deferred.succeed(turn.stop, undefined);
+		if (turn.asked) {
+			yield* turn.asked.connection.client.notify('session/cancel', { sessionId: turn.asked.id });
 		}
 	});
+
+	/** Ends the turn. */
+	readonly stop = this.halt('end');
 
 	/** Sends a waiting message now, in place of what the agent is doing. */
 	readonly sendQueued = Effect.fn('Thread.sendQueued')({ self: this }, function* (index: number) {
@@ -390,16 +379,23 @@ export class Thread implements Session {
 		}
 		if (this.running) {
 			this.queue.unshift(message);
-			this.sendNext = true;
-			yield* this.stop;
+			yield* this.halt('next');
 		} else {
 			yield* this.run(message);
 		}
 	});
 
+	/** Takes a waiting message back. */
+	unqueue(index: number) {
+		this.queue.splice(index, 1);
+		this.host.changed(this, 'state');
+	}
+
 	fail(error: ChatFailure) {
 		const text = this.reported() ?? error.message;
-		const auth = (error._tag === 'AgentRefused' && error.code === authRequired) || /\b(log ?in|sign ?in|unauthori[sz]ed|authenticat|api key)/i.test(text);
+		// Only the agent's own words: Wanda's can name a sign-in and be about something else.
+		const said = error._tag === 'AgentRefused' || (error._tag === 'AgentClosed' && error.reason === 'exit');
+		const auth = (error._tag === 'AgentRefused' && error.code === authRequired) || said && /\b(log ?in|sign ?in|unauthori[sz]ed|authenticat|api key)/i.test(text);
 		this.push({ k: 'error', text, reason: error._tag === 'AgentMissing' ? 'missing' : auth ? 'auth' : 'other' });
 	}
 
@@ -420,8 +416,8 @@ export class Thread implements Session {
 	}
 
 	onDisconnect() {
-		this.ready = undefined;
-		this.connection = undefined;
+		this.session = undefined;
+		this.opening.forget('session');
 		this.host.changed(this, 'state');
 	}
 
@@ -458,7 +454,10 @@ export class Thread implements Session {
 				this.setConfig(update);
 				return;
 			case 'current_mode_update':
-				this.setMode(update.currentModeId);
+				if (this.mode) {
+					this.mode.value = update.currentModeId;
+					this.host.changed(this, 'options');
+				}
 				return;
 			case 'usage_update':
 				if (update.size) {
@@ -474,7 +473,8 @@ export class Thread implements Session {
 				return;
 			default:
 		}
-		if (this.replaying || !this.running) {
+		// `session/load` sends the old messages again before the session is open; they are already here.
+		if (!this.session || !this.running) {
 			return;
 		}
 		switch (update.sessionUpdate) {
@@ -552,7 +552,7 @@ export class Thread implements Session {
 				const raw = diffs.map(part => ({ path: this.absolute(part.path), old: part.oldText ?? null, new: part.newText ?? '' }));
 				item.diffs = raw.map(diff => ({ path: diff.path, ...summarize(diff.old, diff.new) }));
 				item.kind = 'edit';
-				this.raw.set(item.id, raw);
+				this.changes.edits(item.id, raw);
 			}
 			const text = update.content.filter(isContent).filter(part => part.content?.type === 'text').map(part => textOf(part.content)).join('\n');
 			if (text) {
@@ -563,23 +563,16 @@ export class Thread implements Session {
 		}
 		const { filePath, originalFile } = fieldsOf(claude['toolResponse']);
 		if (typeof filePath === 'string' && filePath && (typeof originalFile === 'string' || originalFile === null)) {
-			this.originals.set(this.absolute(filePath), originalFile);
+			this.changes.original(item.id, this.absolute(filePath), originalFile);
 		}
-		if (item.status !== 'completed' && ['edit', 'delete', 'move'].includes(item.kind)) {
-			for (const { path: name } of item.locations ?? []) {
-				const key = this.absolute(name);
-				if (!this.early.has(key)) {
-					// Right away: the agent can write it at any moment.
-					this.early.set(key, yield* readText(key).pipe(Effect.forkIn(this.scope, { startImmediately: true })));
-				}
+		if (unfinished(item)) {
+			if (['edit', 'delete', 'move'].includes(item.kind)) {
+				yield* this.changes.expect(item.id, (item.locations ?? []).map(location => this.absolute(location.path)));
 			}
-		}
-		const edits = this.raw.get(item.id);
-		if (update.status === 'completed' && edits) {
-			this.raw.delete(item.id);
-			// One after the other, because each builds on what the one before found.
-			const before = this.settling;
-			this.settling = yield* (before ? Fiber.await(before) : Effect.void).pipe(Effect.andThen(this.track(edits)), Effect.forkIn(this.scope));
+		} else if (item.status !== 'completed') {
+			this.changes.dropped(item.id);
+		} else if (update.status) {
+			yield* this.changes.completed(item.id);
 		}
 		this.host.changed(this, 'item', index);
 	});
@@ -588,80 +581,17 @@ export class Thread implements Session {
 		return name.startsWith('file:') ? fileURLToPath(name) : path.resolve(this.host.cwd ?? '', name);
 	}
 
-	/** Remembers the text an edit replaced. An edit whose old text cannot be known for sure stays out of the list. */
-	private readonly track = Effect.fnUntraced({ self: this }, function* (diffs: ReadonlyArray<RawDiff>) {
-		for (const name of new Set(diffs.map(diff => diff.path))) {
-			const after = yield* readText(name);
-			const reading = this.early.get(name);
-			const early = reading ? yield* Fiber.join(reading) : undefined;
-			const original = this.originals.get(name);
-			this.early.delete(name);
-			this.originals.delete(name);
-			if (after === undefined) {
-				continue;
-			}
-			const before = replaced(diffs.filter(diff => diff.path === name), after, early, original);
-			const change = this.changes.get(name);
-			if (change) {
-				change.mixed ||= before !== undefined && before !== change.after;
-				change.after = after;
-				if (change.before === after) {
-					this.changes.delete(name);
-				}
-			} else if (before !== undefined && before !== after) {
-				this.changes.set(name, { before, after });
-			}
-		}
-		this.host.changed(this, 'changes');
-	});
-
-	changeList() {
-		return [...this.changes].map(([name, { before, after }]) => {
-			const { add, del } = summarize(before, after);
-			return { path: name, name: path.basename(name), folder: path.dirname(path.relative(this.host.cwd ?? '', name)).replace(/^\.$/, ''), add, del, created: before === null, deleted: after === null };
-		});
-	}
-
 	readonly keep = Effect.fn('Thread.keep')({ self: this }, function* (files: ReadonlyArray<string>) {
-		for (const name of files) {
-			this.changes.delete(name);
-		}
-		this.host.changed(this, 'changes');
+		this.changes.keep(files);
 		yield* this.host.save(this);
 	});
 
-	/** The files that also changed outside this chat, so undoing would lose that work. */
-	readonly conflicts = Effect.fn('Thread.conflicts')({ self: this }, function* (files: ReadonlyArray<string>) {
-		return yield* Effect.filter(files, name => {
-			const change = this.changes.get(name);
-			return change ? (change.mixed ? Effect.succeed(true) : readText(name).pipe(Effect.map(text => text !== change.after))) : Effect.succeed(false);
-		});
-	});
-
-	readonly undo = Effect.fn('Thread.undo')({ self: this }, function* (files: ReadonlyArray<string>) {
-		for (const name of files) {
-			const before = this.changes.get(name)?.before;
-			if (before === undefined) {
-				continue;
-			}
-			yield* file(async () => {
-				if (before === null) {
-					await fs.promises.rm(name, { force: true });
-				} else {
-					await fs.promises.mkdir(path.dirname(name), { recursive: true });
-					await fs.promises.writeFile(name, before);
-				}
-			});
-			this.changes.delete(name);
-		}
-		this.host.changed(this, 'changes');
-		yield* this.host.save(this);
-	});
+	readonly undo = Effect.fn('Thread.undo')({ self: this }, (files: ReadonlyArray<string>) => this.changes.undo(files).pipe(Effect.ensuring(this.host.save(this))));
 
 	readonly onPermission = Effect.fnUntraced({ self: this }, function* ({ toolCall, options }: Permission) {
 		yield* this.onTool({ sessionUpdate: 'tool_call_update', ...toolCall });
 		const id = toolCall.toolCallId, found = this.step(id);
-		if (!found || this.stopping) {
+		if (!found || this.turn?.stopped) {
 			return cancelled;
 		}
 		yield* this.answer(id, undefined); // An agent that asks twice about one step waits for the last question only.
@@ -695,16 +625,13 @@ export class Thread implements Session {
 
 	private readonly cancelQuestions = Effect.suspend(() => Effect.forEach([...this.permissions.keys()], id => this.answer(id, undefined), { discard: true }));
 
-	/** Leaves the session. The agent goes on for its other chats. */
+	/** Ends what the chat does, its session included, also one that is still being opened. */
 	readonly close = Effect.gen({ self: this }, function* () {
 		yield* this.stop;
-		if (this.connection && this.sessionId) {
-			const { client, capabilities, detach } = this.connection;
-			detach(this.sessionId);
-			if (capabilities.close) {
-				yield* client.request('session/close', { sessionId: this.sessionId }).pipe(Effect.ignore, Effect.forkIn(this.scope));
-			}
-		}
+		yield* this.opening.cancel('session');
+		const { session } = this;
+		this.session = undefined;
+		yield* session ? this.leave(session) : Effect.void;
 	});
 }
 
@@ -718,24 +645,6 @@ function promptOf({ text, files, images }: Message, { capabilities }: Connection
 			: { type: 'text', text: `${name}, lines ${range}:\n\`\`\`\n${part}\n\`\`\`` };
 	});
 	return [{ type: 'text', text }, ...attached, ...capabilities.image ? images.map(image => ({ type: 'image', ...image })) : []];
-}
-
-/** The text of a file before these edits left it as `after`, by the first of the ways that knows. */
-function replaced(diffs: ReadonlyArray<RawDiff>, after: string | null, early: string | null | undefined, original: string | null | undefined) {
-	if (original !== undefined) {
-		return original;
-	}
-	const [only] = diffs;
-	if (only && diffs.length === 1 && only.new === after) {
-		return only.old;
-	}
-	if (early !== undefined && early !== after) {
-		return early;
-	}
-	return after === null ? undefined : diffs.reduceRight<string | undefined>((text, diff) => {
-		const parts = diff.new ? text?.split(diff.new) : undefined;
-		return parts?.length === 2 && diff.old !== null ? parts.join(diff.old) : undefined;
-	}, after);
 }
 
 /** The command line of a step, as the reader would type it. */
@@ -756,8 +665,8 @@ function unwrap(command: string) {
 	}
 	return quote === '"' ? inner.replaceAll(/\\(["\\$`])/g, '$1') : inner.replaceAll(`'\\''`, `'`);
 }
-function clip(text: string) {
-	// eslint-disable-next-line no-control-regex
-	const plain = text.replaceAll(/\u001b\[[0-9;?]*[A-Za-z]/g, '');
-	return plain.length > maxOutput ? `…${plain.slice(-maxOutput)}` : plain;
+
+function clip(output: string) {
+	const text = plain(output);
+	return text.length > maxOutput ? `…${text.slice(-maxOutput)}` : text;
 }

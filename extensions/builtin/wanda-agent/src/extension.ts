@@ -1,4 +1,4 @@
-import { Effect, FiberSet, Layer, ManagedRuntime } from 'effect';
+import { Cause, Effect, FiberSet, Layer, ManagedRuntime } from 'effect';
 import { commands, window } from 'vscode';
 import type { ExtensionContext } from 'vscode';
 import { Agents } from './agents.ts';
@@ -9,21 +9,23 @@ import { decodeAgentChoice, decodeAgentId, decodeSetUp } from './messages.ts';
 import { makeOnboarding } from './onboarding.ts';
 import { Processes } from './processes.ts';
 import { fieldsOf } from './protocol.ts';
+import { AgentSettings } from './settings.ts';
 
 /** Registers all that the extension offers, until the scope closes. */
 const start = Effect.fnUntraced(function* (context: ExtensionContext) {
 	const run = yield* makeRun, promise = yield* FiberSet.makeRuntimePromise();
-	const chat = yield* ChatView.make(context, run);
-	const onboarding = yield* makeOnboarding(context, chat, run);
-	/** The caller of the command gets what the effect gives, or its error. */
+	const connections = yield* Connections, settings = new AgentSettings(context);
+	const chat = yield* ChatView.make(context, settings, run);
+	const onboarding = yield* makeOnboarding(context, settings, chat, run);
+	/** The caller of the command gets what the effect gives, or its error, which the log has too. */
 	const command = <A, E>(id: string, effect: (argument: unknown) => Effect.Effect<A, E>) => {
-		context.subscriptions.push(commands.registerCommand(id, (argument: unknown) => promise(effect(argument))));
+		context.subscriptions.push(commands.registerCommand(id, (argument: unknown) => promise(effect(argument).pipe(Effect.tapCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError(`${id} failed:`, cause))))));
 	};
 	command('wanda.newChat', () => execute('wanda.chat.focus').pipe(Effect.andThen(chat.newChat)));
-	command('wanda.history', () => execute('wanda.chat.focus').pipe(Effect.andThen(Effect.sync(() => { chat.post({ type: 'history' }); }))));
+	command('wanda.history', () => execute('wanda.chat.focus').pipe(Effect.andThen(Effect.sync(() => { chat.showHistory(); }))));
 	command('wanda.addToChat', () => chat.addSelection);
 	command('wanda.onboarding', () => onboarding.show);
-	command('wanda.restartAgents', () => chat.restartAgents);
+	command('wanda.restartAgents', () => connections.restart);
 	// The editor's own onboarding (native/crates/app/src/onboarding/agents.rs) asks and chooses with these.
 	command('wanda.agents.detect', () => chat.refreshAgents);
 	command('wanda.agents.choose', choice => decodeAgentChoice(choice).pipe(Effect.flatMap(chat.choose)));
@@ -32,7 +34,7 @@ const start = Effect.fnUntraced(function* (context: ExtensionContext) {
 	command('wanda.agents.signIn', agent => decodeAgentId(agent).pipe(Effect.flatMap(({ id }) => chat.signInTo(id))));
 	command('wanda.agents.cancelSignIn', () => chat.cancelSignIn);
 	// Before all else ends, so that a chat hears why its agent did.
-	yield* Effect.addFinalizer(() => Effect.all([chat.cancelSignIn, chat.restartAgents], { concurrency: 'unbounded', discard: true }));
+	yield* Effect.addFinalizer(() => Effect.all([chat.cancelSignIn, connections.dispose], { concurrency: 'unbounded', discard: true }));
 });
 
 let runtime: ManagedRuntime.ManagedRuntime<never, never> | undefined;

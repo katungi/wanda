@@ -9,23 +9,24 @@ import { decodeOnboardingMessage } from './messages.ts';
 import type { OnboardingMessage, ToOnboardingPage } from './messages.ts';
 import { page } from './page.ts';
 import { fieldsOf } from './protocol.ts';
+import type { AgentSettings } from './settings.ts';
 import { makeShared } from './shared.ts';
 
 const looks = new Map<unknown, string>([['Wanda Dark', 'dark'], ['Wanda Light', 'light']]);
 
 /** The first-run setup: choose an agent, choose a look, bring settings over. */
-export const makeOnboarding = Effect.fnUntraced(function* (context: ExtensionContext, chat: ChatView, run: Run) {
-	const shared = yield* makeShared<void, EditorError>();
+export const makeOnboarding = Effect.fnUntraced(function* ({ extensionUri }: ExtensionContext, settings: AgentSettings, chat: ChatView, run: Run) {
+	const shared = makeShared<void, EditorError>(yield* Effect.scope);
 	let panel: WebviewPanel | undefined;
 
 	const post = (message: ToOnboardingPage) => { void panel?.webview.postMessage(message); };
-	const refresh = shared('agents', chat.refreshAgents.pipe(Effect.flatMap(agents => Effect.sync(() => { post({ type: 'agents', agents }); }))));
+	const refresh = shared.run('agents', chat.refreshAgents.pipe(Effect.flatMap(agents => Effect.sync(() => { post({ type: 'agents', agents }); }))));
 
 	const receive = Effect.fnUntraced(function* (message: OnboardingMessage) {
 		switch (message.type) {
 			case 'ready':
 				post({
-					type: 'state', agent: chat.preferredAgent, agents: chat.detected, folder: !!chat.cwd,
+					type: 'state', agent: settings.preferredAgent, agents: settings.detected, folder: !!chat.cwd,
 					look: workspace.getConfiguration('window').get('autoDetectColorScheme') ? 'system' : looks.get(workspace.getConfiguration('workbench').get('colorTheme')),
 				});
 				return yield* refresh;
@@ -39,7 +40,7 @@ export const makeOnboarding = Effect.fnUntraced(function* (context: ExtensionCon
 			}
 			case 'import': return yield* execute('workbench.action.importSettings');
 			case 'done':
-				yield* editor(() => context.globalState.update('onboarded', true));
+				yield* settings.finishSetup;
 				panel?.dispose();
 				if (message.openFolder) {
 					return yield* execute('workbench.action.files.openFolder');
@@ -54,7 +55,7 @@ export const makeOnboarding = Effect.fnUntraced(function* (context: ExtensionCon
 			panel.reveal();
 			return;
 		}
-		const media = Uri.joinPath(context.extensionUri, 'media');
+		const media = Uri.joinPath(extensionUri, 'media');
 		const opened = window.createWebviewPanel('wanda.onboarding', 'Welcome to Wanda', ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
 		panel = opened;
 		opened.iconPath = Uri.joinPath(media, 'wanda.svg');
@@ -78,7 +79,7 @@ export const makeOnboarding = Effect.fnUntraced(function* (context: ExtensionCon
 				listener.dispose();
 			}
 		});
-		opened.webview.html = page(opened.webview, context.extensionUri, 'onboarding', ['onboarding.js']);
+		opened.webview.html = page(opened.webview, extensionUri, 'onboarding', ['onboarding.js']);
 	});
 	return { show };
 });
