@@ -7,7 +7,7 @@ export default defineConfig({
 	// media/vendor.js is a bundle of third-party packages (cgmanifest.json).
 	ignorePatterns: [...cloudflare.ignorePatterns, 'media/vendor.js'],
 	rules: {
-		// Not evaluated yet.
+		// Its only findings are JSON-RPC error codes (-32603), written as the specification writes them.
 		'unicorn/numeric-separators-style': 'off',
 	},
 	overrides: [
