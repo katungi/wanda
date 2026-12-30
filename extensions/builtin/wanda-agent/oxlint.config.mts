@@ -8,10 +8,13 @@ export default defineConfig({
 	ignorePatterns: [...cloudflare.ignorePatterns, 'media/vendor.js'],
 	rules: {
 		// Not evaluated yet.
-		'no-undef': 'off',
 		'typescript/no-require-imports': 'off',
 		'typescript/use-unknown-in-catch-callback-variable': 'off',
 		'unicorn/consistent-function-scoping': 'off',
 		'unicorn/numeric-separators-style': 'off',
 	},
+	overrides: [
+		{ files: ['media/*.js'], globals: { acquireVsCodeApi: 'readonly' } },
+		{ files: ['test/*.test.js'], globals: { Bun: 'readonly' } },
+	],
 });
