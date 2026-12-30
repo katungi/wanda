@@ -10,11 +10,17 @@ export default defineConfig({
 		// Not evaluated yet.
 		'typescript/no-require-imports': 'off',
 		'typescript/use-unknown-in-catch-callback-variable': 'off',
-		'unicorn/consistent-function-scoping': 'off',
 		'unicorn/numeric-separators-style': 'off',
 	},
 	overrides: [
-		{ files: ['media/*.js'], globals: { acquireVsCodeApi: 'readonly' } },
+		{
+			files: ['media/*.js'],
+			globals: { acquireVsCodeApi: 'readonly' },
+			rules: {
+				// A page's script is one function, so that its helpers do not become globals of the page.
+				'unicorn/consistent-function-scoping': 'off',
+			},
+		},
 		{ files: ['test/*.test.js'], globals: { Bun: 'readonly' } },
 	],
 });

@@ -2,9 +2,11 @@
 
 const maxEdits = 1500;
 
+const split = text => text === null || text === undefined || text === '' ? [] : text.replaceAll('\r\n', '\n').replace(/\n$/, '').split('\n');
+const removed = s => ({ t: '-', s }), added = s => ({ t: '+', s });
+
 /** Line diff of two texts (Myers), as `{ t: ' ' | '-' | '+', s: line }`. `null` stands for a missing file. */
 function diffLines(before, after) {
-	const split = text => text === null || text === undefined || text === '' ? [] : text.replaceAll('\r\n', '\n').replace(/\n$/, '').split('\n');
 	const a = split(before), b = split(after);
 	let start = 0, endA = a.length, endB = b.length;
 	while (start < endA && start < endB && a[start] === b[start]) { start++; }
@@ -14,7 +16,6 @@ function diffLines(before, after) {
 }
 
 function middle(a, b) {
-	const removed = s => ({ t: '-', s }), added = s => ({ t: '+', s });
 	const n = a.length, m = b.length;
 	if (!n || !m || n + m > 20_000) {
 		return [...a.map(removed), ...b.map(added)];
@@ -28,14 +29,14 @@ function middle(a, b) {
 			while (x < n && x - k < m && a[x] === b[x - k]) { x++; }
 			v[offset + k] = x;
 			if (x >= n && x - k >= m) {
-				return walkBack(a, b, trace, removed, added);
+				return walkBack(a, b, trace);
 			}
 		}
 	}
 	return [...a.map(removed), ...b.map(added)];
 }
 
-function walkBack(a, b, trace, removed, added) {
+function walkBack(a, b, trace) {
 	const lines = [];
 	let x = a.length, y = b.length;
 	for (let d = trace.length - 1; d >= 0; d--) {

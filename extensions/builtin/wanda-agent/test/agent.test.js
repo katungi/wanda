@@ -104,12 +104,12 @@ test('a handler that throws does not end the host', async () => {
 	expect(seen.errors.map(error => error.message)).toEqual(['notification']);
 });
 
+const valid = update => validUpdate({ sessionId: 's', update });
 test('updates and questions of the wrong shape are told apart', () => {
-	const update = update => validUpdate({ sessionId: 's', update });
-	expect(update({ sessionUpdate: 'tool_call', toolCallId: 't', title: null, locations: [{ path: '/a' }], content: [{ type: 'diff', path: '/a', oldText: null, newText: '' }] })).toBe(true);
-	expect(update({ sessionUpdate: 'something_new' })).toBe(true);
-	expect(update({ sessionUpdate: 'constructor' })).toBe(true);
-	expect([undefined, 'text', {}, { sessionUpdate: 'tool_call' }, { sessionUpdate: 'tool_call', toolCallId: 't', title: {} }, { sessionUpdate: 'tool_call', toolCallId: 't', locations: [{ path: 1 }] }, { sessionUpdate: 'plan', entries: 'x' }, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: {} } }].map(update)).toEqual(Array(8).fill(false));
+	expect(valid({ sessionUpdate: 'tool_call', toolCallId: 't', title: null, locations: [{ path: '/a' }], content: [{ type: 'diff', path: '/a', oldText: null, newText: '' }] })).toBe(true);
+	expect(valid({ sessionUpdate: 'something_new' })).toBe(true);
+	expect(valid({ sessionUpdate: 'constructor' })).toBe(true);
+	expect([undefined, 'text', {}, { sessionUpdate: 'tool_call' }, { sessionUpdate: 'tool_call', toolCallId: 't', title: {} }, { sessionUpdate: 'tool_call', toolCallId: 't', locations: [{ path: 1 }] }, { sessionUpdate: 'plan', entries: 'x' }, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: {} } }].map(valid)).toEqual(Array(8).fill(false));
 	expect(validPermission({ sessionId: 's', toolCall: { toolCallId: 't' }, options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] })).toBe(true);
 	expect(validPermission({ sessionId: 's', toolCall: { toolCallId: 't' }, options: [] })).toBe(false);
 	expect(validPermission({ sessionId: 's', options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] })).toBe(false);
