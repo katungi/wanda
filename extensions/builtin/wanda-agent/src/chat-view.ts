@@ -1,4 +1,4 @@
-import { Effect, Latch, Option, PubSub } from 'effect';
+import { Cause, Effect, Latch, Option, PubSub } from 'effect';
 import { env, window, workspace } from 'vscode';
 import type { ExtensionContext, Uri, WebviewView, WebviewViewProvider } from 'vscode';
 import { matchAgentEvent } from './agent-setup.ts';
@@ -117,6 +117,9 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 		}
 	}
 
+	/** Waits for the turns that run in any chat. */
+	readonly settled = Effect.suspend(() => Effect.forEach(this.chats.threads.values(), thread => thread.settled, { discard: true }));
+
 	// The commands
 
 	readonly newChat = Effect.suspend(() => {
@@ -194,7 +197,7 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 			case 'unqueue': return current.unqueue(message.index);
 			case 'sendQueued': return yield* current.sendQueued(message.index);
 			// Without messages there is no place in the chat to say why.
-			case 'configure': return yield* current.configure(message.id, message.value).pipe(Effect.catch(error => current.empty ? Effect.fail(error) : Effect.sync(() => { current.fail(error); })));
+			case 'configure': return yield* current.configure(message.id, message.value).pipe(Effect.catch(error => current.empty ? Effect.fail(error) : Effect.logWarning(`${current.agentId}: a choice was not made:`, Cause.fail(error)).pipe(Effect.andThen(Effect.sync(() => { current.fail(error); })))));
 			case 'agent': return yield* setup.prefer(message.id);
 			case 'answer': return yield* current.transcript.answer(message.id, message.option ?? undefined);
 			case 'newChat': return yield* this.newChat;

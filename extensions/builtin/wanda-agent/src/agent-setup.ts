@@ -16,6 +16,7 @@ export type AgentEvent = Data.TaggedEnum<{
 	SignInChanged: { readonly signIn: SignInState };
 	/** The user wants to chat with this one. */
 	Chosen: { readonly id: string };
+	/** Comes before the page hears of it: a message sent again then needs a process that started signed in. */
 	SignedIn: { readonly id: string };
 }>;
 const { AgentsChanged, SignInChanged, Chosen, SignedIn, $match } = Data.taggedEnum<AgentEvent>();
@@ -56,10 +57,13 @@ export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettin
 	});
 
 	const signIn = yield* makeSignIn({
-		changed: state => { tell(SignInChanged({ signIn: state })); },
-		done: id => refresh.pipe(
-			Effect.catch(error => Effect.logWarning('Looking for agents after a sign-in failed:', Cause.fail(error))),
-			Effect.andThen(Effect.sync(() => { tell(SignedIn({ id })); }))),
+		changed: state => {
+			if (state.phase === 'done') {
+				tell(SignedIn({ id: state.agent.id }));
+			}
+			tell(SignInChanged({ signIn: state }));
+		},
+		done: refresh.pipe(Effect.asVoid, Effect.catch(error => Effect.logWarning('Looking for agents after a sign-in failed:', Cause.fail(error)))),
 	});
 	/** The agent the sign-in card is about. */
 	const signingIn = () => { const { state } = signIn; return state.phase === 'idle' ? undefined : state.agent.id; };

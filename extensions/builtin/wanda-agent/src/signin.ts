@@ -1,7 +1,7 @@
 // Signs in to an agent with its own command, without a terminal. The agent opens the browser, talks to its maker and
 // keeps what it gets; Wanda only passes on a code the user pastes, and never sees, stores or logs a credential.
 import os from 'node:os';
-import { Data, Effect, Fiber, Option } from 'effect';
+import { Cause, Data, Effect, Fiber, Option } from 'effect';
 import { Agents } from './agents.ts';
 import type { Agent, SignInFlow } from './agents.ts';
 import { messageOf } from './errors.ts';
@@ -86,7 +86,7 @@ const over = ({ stage }: Attempt) => $is('Done')(stage) || $is('Failed')(stage);
 export interface SignInHost {
 	readonly changed: (state: SignInState) => void;
 	/** What a sign-in that worked brings about. Runs once for it, and who waits for the sign-in waits for this too. */
-	readonly done: (agentId: string) => Effect.Effect<void>;
+	readonly done: Effect.Effect<void>;
 	readonly timeout?: number;
 	readonly grace?: number;
 }
@@ -152,7 +152,7 @@ export const makeSignIn = Effect.fnUntraced(function* (host: SignInHost) {
 		move(own, Checking());
 		const [info] = yield* agents.detect([own.agent]);
 		return info?.signedIn ? Done({ account: info.account }) : Failed({ error: 'The sign-in ended, but the agent still says you are signed out.' });
-	}, Effect.catchDefect(defect => Effect.logError('A sign-in failed:', defect).pipe(Effect.as(Failed({ error: messageOf(defect) })))), Effect.catch(({ message }) => Effect.succeed(Failed({ error: message }))));
+	}, Effect.catchDefect(defect => Effect.logError('A sign-in failed:', defect).pipe(Effect.as(Failed({ error: messageOf(defect) })))), Effect.catch(error => Effect.logWarning('A sign-in failed:', Cause.fail(error)).pipe(Effect.as(Failed({ error: error.message })))));
 
 	const cancel = Effect.suspend(() => {
 		const ending = attempt;
@@ -175,7 +175,7 @@ export const makeSignIn = Effect.fnUntraced(function* (host: SignInHost) {
 			next.fiber = yield* run(next, args).pipe(
 				Effect.flatMap(stage => {
 					move(next, stage);
-					return $is('Done')(stage) ? host.done(agent.id) : Effect.void;
+					return $is('Done')(stage) ? host.done : Effect.void;
 				}),
 				Effect.forkIn(scope));
 		}

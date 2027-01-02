@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Option, Schema } from 'effect';
 import type { Edit } from './changes.ts';
+import type { AgentRefused } from './errors.ts';
 import { fieldsOf, isContent, isDiff, textOf } from './protocol.ts';
 import type { ToolCall } from './protocol.ts';
 import { plain } from './text.ts';
@@ -29,6 +30,12 @@ export interface Step {
 	/** What a file was before the step, null for no file. */
 	readonly original: { readonly path: string; readonly text: string | null } | undefined;
 }
+
+/** Of JSON-RPC and the protocol: no such resource, method or parameters, and the one that asks for a sign-in. */
+const gone = new Set([-32_002, -32_601, -32_602]), signedOut = -32_000;
+const missing = /\b(?:session|conversation|rollout|thread)\b.*\b(?:not found|does(?: not|n't) exist|expired|unknown)\b|\b(?:no such|unknown|invalid) (?:session|conversation|rollout|thread)\b|\bno (?:session|conversation|rollout|thread) found\b/i;
+/** Whether an agent that did not reopen a session no longer has it. Most say so only in words; any other refusal can be over the next time. */
+export const lostSession = ({ code, message }: AgentRefused) => gone.has(code) || (code !== signedOut && missing.test(message));
 
 const textIn = (value: unknown) => typeof value === 'string' ? value : undefined;
 
