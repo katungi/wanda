@@ -26,6 +26,7 @@ export function openMenu(name: Name, anchor: HTMLElement, build: Build) {
 	if (name === 'suggestions') {
 		style.left = `${box.left}px`;
 		style.width = `${box.width}px`;
+		style.maxWidth = 'none';
 	} else {
 		style.left = `${Math.max(8, Math.min(box.left, innerWidth - element.offsetWidth - 8))}px`;
 		anchor.classList.add('open');
@@ -94,6 +95,9 @@ export function menuRow({ label, detail, title, icon: mark, current, active, run
 	}, mark, h('span.menu-label', null, label), detail && h('span.menu-detail', null, detail), h('span.grow'), extra, current && icon('check'));
 	return row;
 }
+
+/** What a menu says in the place of rows, or above some. */
+export const menuHeading = (text: string) => h('div.menu-heading', null, text);
 
 /** A field that hides the rows without its text. */
 export function menuSearch(rows: ReadonlyArray<{ readonly element: HTMLElement; readonly text: string }>, placeholder: string) {

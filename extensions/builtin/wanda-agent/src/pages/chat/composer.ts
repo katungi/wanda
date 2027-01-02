@@ -1,6 +1,7 @@
 // The message that is written, with its files and images.
 import type { Message } from '../../items.ts';
 import { h } from '../elements.ts';
+import { drawCalls, field, notice, syncCalls } from './calls.ts';
 import { icon } from './icons.ts';
 import { closeMenu, menuKey, openedMenu } from './menu.ts';
 import { drawPickers, input, modeButton, modelButton, nextMode, showModels } from './pickers.ts';
@@ -18,7 +19,7 @@ const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hid
 const imageButton = h('button.ghost.square', { title: 'Attach Image', onclick: () => { picker.click(); } }, icon('image'));
 const sendButton = h('button.send', { onclick: () => { if (stops()) { post('stop'); } else { submit(); } } });
 const tools = h('div.tools', null, modeButton, modelButton, h('span.grow'), usage, imageButton, picker, sendButton);
-export const composer = h('div.composer', null, chips, input, tools);
+export const composer = h('div.composer', null, chips, field, notice, tools);
 
 const hasDraft = () => !!input.value.trim() || images.length > 0;
 /** Whether the button stops the agent instead of sending. */
@@ -44,6 +45,7 @@ export function openDraft() {
 function grow() {
 	input.style.height = 'auto';
 	input.style.height = `${Math.min(input.scrollHeight, Math.max(120, innerHeight * 0.4))}px`;
+	syncCalls();
 }
 addEventListener('resize', grow);
 
@@ -71,12 +73,13 @@ export function drawComposer() {
 	drawPickers();
 	drawUsage();
 	drawChips();
+	drawCalls();
 	const stopping = stops();
 	sendButton.replaceChildren(icon(stopping ? 'stop' : 'up'));
 	sendButton.title = stopping ? 'Stop' : chat.state.running ? 'Add to Queue' : 'Send';
 	sendButton.disabled = !stopping && !hasDraft();
 	sendButton.classList.toggle('stopping', stopping);
-	input.placeholder = chat.items.length ? 'Add a follow-up' : 'Plan, build, @ for files, / for commands';
+	input.placeholder = chat.items.length ? 'Add a follow-up' : 'Plan, build, @ for files, / for skills and commands';
 }
 
 export const isAttached = (uri: string) => files.some(file => file.uri === uri);

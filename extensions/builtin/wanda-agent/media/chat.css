@@ -160,6 +160,15 @@ button:disabled { opacity: .4; cursor: default; }
 .composer { background: var(--box); border: 1px solid var(--line); border-radius: 12px; transition: border-color .15s, box-shadow .15s; cursor: text; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--fg) 24%, transparent); box-shadow: 0 2px 14px #0000001f; }
 .input { display: block; width: 100%; min-height: 40px; padding: 10px 12px 4px; background: none; border: 0; outline: 0; resize: none; line-height: 1.5; overflow-y: auto; }
+.field { position: relative; }
+.field.marked .input { -webkit-text-fill-color: transparent; caret-color: var(--fg); }
+.marks { position: absolute; top: 0; bottom: 0; left: 0; padding: 10px 12px 4px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; overflow: hidden; pointer-events: none; }
+.call { --tint: var(--vscode-textLink-foreground); padding: 1px 0; border-radius: 5px; box-shadow: 1px 0 0 color-mix(in srgb, var(--tint) 15%, transparent); background: color-mix(in srgb, var(--tint) 15%, transparent); color: var(--tint); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.call.missing { --tint: var(--bad); }
+.call-sign { visibility: hidden; }
+.call-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 6px 0 5px; border-radius: 5px; background: color-mix(in srgb, var(--vscode-textLink-foreground) 15%, transparent); color: var(--vscode-textLink-foreground); vertical-align: bottom; }
+.call-chip .icon { width: 12px; height: 12px; }
+.notice { padding: 2px 12px; color: var(--bad); font-size: 12px; }
 .is-empty .input { min-height: 66px; }
 .input::placeholder { color: var(--faint); }
 .tools { display: flex; align-items: center; gap: 4px; padding: 4px 7px 7px; min-width: 0; cursor: default; }
@@ -207,6 +216,9 @@ button:disabled { opacity: .4; cursor: default; }
 .menu-update { display: flex; align-items: center; gap: 8px; padding: 5px 4px 5px 8px; }
 .menu-update .menu-detail { white-space: normal; }
 .model.behind::after { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.menu-heading { padding: 6px 8px 3px; color: var(--dim); font-size: 11px; }
+.menu-source { flex: none; padding: 0 6px; border-radius: 5px; background: var(--hover); color: var(--dim); font-size: 11px; }
+.menu-row > .icon { color: var(--dim); }
 .menu-empty { padding: 8px; color: var(--dim); }
 .agents { display: flex; flex-wrap: wrap; gap: 3px; }
 .agent { display: inline-flex; align-items: center; gap: 6px; height: 27px; padding: 0 9px 0 7px; border-radius: 6px; color: var(--dim); }

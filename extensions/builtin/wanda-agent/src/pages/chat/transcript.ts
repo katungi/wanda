@@ -1,6 +1,7 @@
 // The messages. Each row keeps its element, so streaming draws only what changed.
 import type { Item, ToolItem } from '../../items.ts';
 import { h } from '../elements.ts';
+import { withCalls } from './calls.ts';
 import { disclosure } from './disclosure.ts';
 import { icon } from './icons.ts';
 import { markdown } from './markdown.ts';
@@ -114,7 +115,7 @@ function drawItem(view: View, item: Item, key: string) {
 			element.replaceChildren(h('div.bubble', null,
 				item.images.length > 0 && h('div.thumbs', null, item.images.map(picture)),
 				item.files.length > 0 && h('div.chips', null, item.files.map(file => h('button.chip', { onclick: () => { post('open', { href: file.uri + (file.range ? `#L${file.range}` : '') }); } }, icon('file'), rangeName(file)))),
-				h('div.bubble-text', null, item.text)));
+				h('div.bubble-text', null, withCalls(item.text))));
 			break;
 		case 'text':
 			if (!view.markdown) {

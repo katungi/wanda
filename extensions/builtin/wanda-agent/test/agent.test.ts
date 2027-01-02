@@ -16,6 +16,7 @@ import { lostSession } from '../src/dialects.ts';
 import { AgentClosed, AgentMissing, AgentRefused, EditorError } from '../src/errors.ts';
 import { decodeSavedThread, savedItems } from '../src/items.ts';
 import type { Item, Message, SavedThread } from '../src/items.ts';
+import { installedSkills } from '../src/skill-folders.ts';
 import { carried } from '../src/preferences.ts';
 import { Processes } from '../src/processes.ts';
 import type { Launch } from '../src/processes.ts';
@@ -318,6 +319,24 @@ it.live('restarting an agent that says hello ends it for all who wait, and the n
 
 /** What the agent got with a method, once it did. */
 const arrived = (connections: Context.Service.Shape<typeof Connections>, method: string) => Effect.suspend(() => connections.clients()[0]?.request('arrived', { method }) ?? Effect.die('no agent'));
+
+it.live.each([['claude', '/tidy this'], ['codex', '$tidy this']] as const)('the first message names a skill the way %s wants it, though its list comes after the session', ([list, sent]) => Effect.gen(function* () {
+	const { connections, thread } = yield* chat([`lists:${list}`]);
+	yield* thread.run(message('/$tidy this'));
+	expect(yield* arrived(connections, 'session/prompt')).toMatchObject({ prompt: [{ type: 'text', text: sent }] });
+	expect(textOf(thread.items[0])).toBe('/$tidy this');
+}));
+
+it.live('installed skills are those with a SKILL.md, here and for the user', () => Effect.gen(function* () {
+	const home = path.join(folder, 'home'), cwd = path.join(folder, 'work');
+	for (const name of [path.join(home, '.claude/skills/one'), path.join(cwd, '.agents/skills/two'), path.join(cwd, '.codex/skills/one')]) {
+		fs.mkdirSync(name, { recursive: true });
+		fs.writeFileSync(path.join(name, 'SKILL.md'), '');
+	}
+	fs.mkdirSync(path.join(home, '.claude/skills/notes'));
+	expect(yield* installedSkills(cwd, home)).toEqual(['one', 'two']);
+	expect(yield* installedSkills(undefined, path.join(folder, 'nobody'))).toEqual([]);
+}));
 
 /** Lets an agent that is `held` open its sessions. */
 const release = (connections: Context.Service.Shape<typeof Connections>) => Effect.suspend(() => connections.clients()[0]?.notify('release') ?? Effect.void);

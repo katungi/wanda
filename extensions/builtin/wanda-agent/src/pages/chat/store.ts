@@ -1,6 +1,6 @@
 // The chat as the extension last told it. Only chat.ts writes what comes in; choosing in a picker shows at once (pickers.ts).
 import type { Item } from '../../items.ts';
-import type { ChatMessage, ToChatPage } from '../../messages.ts';
+import type { ChatMessage, Commands, ToChatPage } from '../../messages.ts';
 import { connect } from '../host.ts';
 
 type Told<T extends ToChatPage['type']> = Extract<ToChatPage, { type: T }>;
@@ -14,11 +14,11 @@ export const chat: {
 	thread: string | undefined;
 	items: Array<Item>;
 	changes: Told<'changes'>['changes'];
-	commands: Told<'commands'>['commands'];
+	commands: Commands;
 	activeFile: Told<'activeFile'>['file'];
 } = {
 	state: { running: false, waiting: false, progress: '', usage: undefined, queue: [], options: [], agent: undefined, agents: [], history: [], open: true, trusted: true },
-	thread: undefined, items: [], changes: [], commands: [], activeFile: undefined,
+	thread: undefined, items: [], changes: [], commands: { commands: [], installed: [], listed: false }, activeFile: undefined,
 };
 
 /** Sends the last message again. */

@@ -24,6 +24,12 @@ const ignored = new Set([...flags].flatMap(flag => flag.startsWith('ignore:') ? 
 /** For a test that waits until a method arrived. */
 const arrived = new Map();
 const arrival = method => { if (!arrived.has(method)) { arrived.set(method, Promise.withResolvers()); } return arrived.get(method); };
+/** What it lists, each in the way of an agent the chat knows. */
+const lists = {
+	claude: [{ name: 'compact', description: 'Clear the history' }, { name: 'tidy', description: 'Tidies code (user)' }],
+	codex: [{ name: 'review', description: 'Reviews changes' }, { name: '$review', description: 'A review of your own' }, { name: '$tidy', description: 'Tidies code' }],
+};
+const listed = [...flags].flatMap(flag => flag.startsWith('lists:') ? lists[flag.slice(6)] : []);
 const sessions = new Map(), turns = new Map();
 const configOptions = id => Object.entries(options).map(([name, values]) => ({ id: name, name, category: name, type: 'select', currentValue: sessions.get(id)[name], options: values.map(value => ({ value, name: value })) }));
 
@@ -48,6 +54,7 @@ async function receive({ id, method, params, result, error }) {
 			const sessionId = params.sessionId ?? `s${sessions.size}`;
 			sessions.set(sessionId, { model: 'small', mode: 'default' });
 			const opened = { id, result: { sessionId, configOptions: configOptions(sessionId), ...older && { modes: { currentModeId: 'default', availableModes: modes } } } };
+			if (listed.length) { setTimeout(() => update(sessionId, { sessionUpdate: 'available_commands_update', availableCommands: listed }), 50); }
 			if (!flags.has('eager')) { return send(opened); }
 			sessions.get(sessionId).mode = 'plan';
 			// In one piece, so that both are there before the chat is.

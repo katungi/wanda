@@ -14,6 +14,7 @@ import type { OpenChatsHost } from './open-chats.ts';
 import { fieldsOf } from './protocol.ts';
 import { makeFileSearch } from './search.ts';
 import type { FileSearch } from './search.ts';
+import { installedSkills } from './skill-folders.ts';
 import type { Changed } from './thread.ts';
 
 /** Streaming changes a chat many times a second, so the panel hears about them together. */
@@ -32,6 +33,7 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 	private readonly dirty = new Set<Changed>();
 	/** Open while there is something. */
 	private readonly stale = Latch.makeUnsafe();
+	private installed: ReadonlyArray<string> = [];
 
 	private readonly extensionUri: Uri;
 	private readonly chats: OpenChats;
@@ -88,7 +90,7 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 			this.page.post({ type: 'items', thread: current.id, items });
 		}
 		if (dirty.has('commands')) {
-			this.page.post({ type: 'commands', commands: current.commands });
+			this.page.post({ type: 'commands', ...this.commands() });
 		}
 		if (dirty.has('changes')) {
 			this.page.post({ type: 'changes', changes: current.changes.list(cwd) });
@@ -152,9 +154,30 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 		view.onDidChangeVisibility(() => { this.warm(); });
 	}
 
+	private commands(listed = false) {
+		const { commands } = this.chats.current;
+		return { commands, installed: this.installed, listed: listed || commands.length > 0 };
+	}
+	private readonly findSkills = Effect.suspend(() => installedSkills(this.chats.cwd)).pipe(Effect.flatMap(found => Effect.sync(() => {
+		if (found.join('\n') !== this.installed.join('\n')) {
+			this.installed = found;
+			this.changed('commands');
+		}
+	})));
+	/** Starts the agent for its commands, also in a chat that was opened only to read it. */
+	private readonly listCommands = Effect.suspend(() => {
+		const { current, cwd } = this.chats;
+		const ready = current.agentId && cwd && this.chats.trusted() ? current.ready.pipe(Effect.asVoid, Effect.catch(({ message }) => Effect.logWarning(`${current.agentId}: ${message}`))) : Effect.void;
+		return ready.pipe(Effect.andThen(Effect.sync(() => {
+			if (this.chats.current === current) {
+				this.page.post({ type: 'commands', ...this.commands(true) });
+			}
+		})));
+	});
+
 	private sendThread() {
 		const { current, cwd = '' } = this.chats;
-		this.page.post({ type: 'thread', id: current.id, items: current.items, changes: current.changes.list(cwd), commands: current.commands });
+		this.page.post({ type: 'thread', id: current.id, items: current.items, changes: current.changes.list(cwd), commands: this.commands() });
 		this.sendState();
 		this.sendActiveFile();
 	}
@@ -192,6 +215,7 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 				this.page.post({ type: 'signIn', signIn: setup.signInState });
 				this.page.listens();
 				this.warm();
+				this.services.run(this.findSkills);
 				return yield* setup.refresh;
 			case 'send': return yield* current.agentId ? current.send(message.message) : Effect.void;
 			case 'stop': return yield* current.stop;
@@ -210,6 +234,7 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 			case 'open': return yield* openLink(message.href, cwd);
 			case 'copy': return yield* editor(() => env.clipboard.writeText(message.text));
 			case 'search': return this.page.post({ type: 'files', query: message.query, files: yield* search(message.query) });
+			case 'commands': return yield* Effect.all([this.findSkills, this.listCommands], { concurrency: 'unbounded', discard: true });
 			case 'login':
 			case 'signIn':
 			case 'signInCode':

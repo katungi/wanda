@@ -1,6 +1,7 @@
 // The bars above the composer: the changed files and the queued messages.
 import type { ChangedFile } from '../../changes.ts';
 import { h } from '../elements.ts';
+import { withCalls } from './calls.ts';
 import { expanded, toggle } from './disclosure.ts';
 import { icon } from './icons.ts';
 import { chat, post } from './store.ts';
@@ -29,5 +30,5 @@ export function drawChanges() {
 export function drawQueue() {
 	const { queue } = chat.state;
 	queueBar.hidden = !queue.length;
-	queueBar.replaceChildren(...queue.map((text, index) => h('div.queued', null, h('span.queued-text', null, text), h('button.ghost.small', { onclick: () => { post('sendQueued', { index }); } }, 'Send Now'), h('button.ghost.square', { title: 'Remove', onclick: () => { post('unqueue', { index }); } }, icon('trash')))));
+	queueBar.replaceChildren(...queue.map((text, index) => h('div.queued', null, h('span.queued-text', null, withCalls(text)), h('button.ghost.small', { onclick: () => { post('sendQueued', { index }); } }, 'Send Now'), h('button.ghost.square', { title: 'Remove', onclick: () => { post('unqueue', { index }); } }, icon('trash')))));
 }

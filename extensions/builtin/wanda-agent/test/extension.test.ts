@@ -194,3 +194,17 @@ it('the setup page shows the agents and closes when done', async () => {
 	await until(() => { expect(seen.calls).toEqual([['wanda.chat.focus']]); });
 	expect([seen.panel, context.globalState.get('onboarded')]).toEqual([undefined, true]);
 });
+
+it('a chat that was opened to read it starts its agent for the list of skills', async () => {
+	settings['wanda.customAgents'] = { Fake: { command: process.execPath, args: [path.join(import.meta.dirname, 'agent.js'), 'lists:claude'] } };
+	fs.mkdirSync(path.join(folder, '.agents/skills/elsewhere'), { recursive: true });
+	fs.writeFileSync(path.join(folder, '.agents/skills/elsewhere/SKILL.md'), '');
+	fs.mkdirSync(path.dirname(chatFile('old')), { recursive: true });
+	fs.writeFileSync(chatFile('old'), JSON.stringify({ id: 'old', agentId: agent, sessionId: 's', title: 'old', updated: 1, items: [{ k: 'user', text: 'old', files: [], images: [] }], changes: [] }));
+	activate(context);
+	const page = openPanel();
+	page.say({ type: 'openThread', id: 'old' });
+	await until(() => { expect(last(page, 'thread')).toMatchObject({ id: 'old', commands: { commands: [], listed: false } }); });
+	page.say({ type: 'commands' });
+	await until(() => { expect(last(page, 'commands')).toMatchObject({ commands: [{ name: 'compact', skill: false }, { name: 'tidy', skill: true, source: 'Personal' }], installed: expect.arrayContaining(['elsewhere']), listed: true }); });
+});

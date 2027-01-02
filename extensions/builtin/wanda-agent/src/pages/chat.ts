@@ -10,7 +10,7 @@ import { follow, jump, scroller } from './chat/scroll.ts';
 import { drawSignIn, signInCard } from './chat/sign-in.ts';
 import { chat, post } from './chat/store.ts';
 import type { State } from './chat/store.ts';
-import { suggestFiles } from './chat/suggestions.ts';
+import { refreshSuggestions, suggestFiles } from './chat/suggestions.ts';
 import { drawTranscript, forgetViews } from './chat/transcript.ts';
 import { app, h } from './elements.ts';
 import { hear } from './host.ts';
@@ -81,7 +81,14 @@ hear<ToChatPage>(message => {
 			break;
 		}
 		case 'commands':
-			chat.commands = message.commands;
+			if (JSON.stringify(chat.commands) !== JSON.stringify({ commands: message.commands, installed: message.installed, listed: message.listed })) {
+				chat.commands = { commands: message.commands, installed: message.installed, listed: message.listed || chat.commands.listed };
+				// Messages and the draft show the skills they name.
+				drawTranscript(new Set(chat.items.flatMap((item, index) => item.k === 'user' ? [index] : [])));
+				drawQueue();
+				drawComposer();
+				refreshSuggestions();
+			}
 			break;
 		case 'changes':
 			chat.changes = message.changes;

@@ -8,7 +8,8 @@ import type { Item } from './items.ts';
 import type { Picker } from './pickers.ts';
 import { maybe } from './protocol.ts';
 import type { SignInState } from './signin.ts';
-import type { Command, Usage } from './thread.ts';
+import type { Command } from './skills.ts';
+import type { Usage } from './thread.ts';
 import type { Update } from './updates.ts';
 
 const id = Schema.String;
@@ -33,6 +34,8 @@ const ChatMessage = Schema.Union([
 	Schema.Struct({ type: Schema.Literal('open'), href: Schema.String }),
 	Schema.Struct({ type: Schema.Literal('copy'), text: Schema.String }),
 	Schema.Struct({ type: Schema.Literal('search'), query: Schema.String }),
+	// The page lists them, which an agent that does not run yet has to start for.
+	plain('commands'),
 	plain('login'),
 	Schema.Struct({ type: Schema.Literal('signIn'), method: maybe(Schema.String), instead: maybe(Schema.Boolean) }),
 	Schema.Struct({ type: Schema.Literal('signInCode'), code: Schema.String }),
@@ -80,6 +83,13 @@ export interface Selection extends FileName {
 	readonly range: string;
 	readonly text: string;
 }
+export interface Commands {
+	readonly commands: ReadonlyArray<Command>;
+	/** The names of the skills on this computer, whichever agent has them. */
+	readonly installed: ReadonlyArray<string>;
+	/** Whether no commands means that the agent has none. */
+	readonly listed: boolean;
+}
 export type ToChatPage =
 	| { readonly type: 'history' }
 	| { readonly type: 'focus'; readonly file?: Selection | undefined }
@@ -87,9 +97,9 @@ export type ToChatPage =
 	| { readonly type: 'files'; readonly query: string; readonly files: ReadonlyArray<FileName & { readonly path: string }> }
 	| { readonly type: 'signIn'; readonly signIn: SignInState }
 	| { readonly type: 'items'; readonly thread: string; readonly items: ReadonlyArray<readonly [number, Item]> }
-	| { readonly type: 'commands'; readonly commands: ReadonlyArray<Command> }
+	| ({ readonly type: 'commands' } & Commands)
 	| { readonly type: 'changes'; readonly changes: ReadonlyArray<ChangedFile> }
-	| { readonly type: 'thread'; readonly id: string; readonly items: ReadonlyArray<Item>; readonly changes: ReadonlyArray<ChangedFile>; readonly commands: ReadonlyArray<Command> }
+	| { readonly type: 'thread'; readonly id: string; readonly items: ReadonlyArray<Item>; readonly changes: ReadonlyArray<ChangedFile>; readonly commands: Commands }
 	| {
 		readonly type: 'state'; readonly thread: string; readonly title: string; readonly running: boolean; readonly waiting: boolean; readonly progress: string; readonly usage: Usage | undefined;
 		readonly queue: ReadonlyArray<string>; readonly mode?: Picker | undefined; readonly options: ReadonlyArray<Picker>;
