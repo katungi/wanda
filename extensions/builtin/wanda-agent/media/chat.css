@@ -204,6 +204,9 @@ button:disabled { opacity: .4; cursor: default; }
 .menu-models { max-height: 230px; overflow-y: auto; }
 .menu-setting { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 4px 0 8px; }
 .menu-setting select { height: 22px; max-width: 150px; padding: 0 4px; background: var(--hover); border: 0; border-radius: 6px; font-size: 12px; }
+.menu-update { display: flex; align-items: center; gap: 8px; padding: 5px 4px 5px 8px; }
+.menu-update .menu-detail { white-space: normal; }
+.model.behind::after { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .menu-empty { padding: 8px; color: var(--dim); }
 .agents { display: flex; flex-wrap: wrap; gap: 3px; }
 .agent { display: inline-flex; align-items: center; gap: 6px; height: 27px; padding: 0 9px 0 7px; border-radius: 6px; color: var(--dim); }

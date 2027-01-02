@@ -9,6 +9,7 @@ import type { Picker } from './pickers.ts';
 import { maybe } from './protocol.ts';
 import type { SignInState } from './signin.ts';
 import type { Command, Usage } from './thread.ts';
+import type { Update } from './updates.ts';
 
 const id = Schema.String;
 const plain = <const T extends string>(type: T) => Schema.Struct({ type: Schema.Literal(type) });
@@ -40,6 +41,7 @@ const ChatMessage = Schema.Union([
 	plain('signInCancel'),
 	plain('signInTerminal'),
 	plain('setup'),
+	plain('update'),
 	plain('openFolder'),
 	plain('trust'),
 ]);
@@ -91,7 +93,7 @@ export type ToChatPage =
 	| {
 		readonly type: 'state'; readonly thread: string; readonly title: string; readonly running: boolean; readonly waiting: boolean; readonly progress: string; readonly usage: Usage | undefined;
 		readonly queue: ReadonlyArray<string>; readonly mode?: Picker | undefined; readonly options: ReadonlyArray<Picker>;
-		readonly agent: { readonly id: string; readonly name: string; readonly login: boolean } | undefined;
+		readonly agent: { readonly id: string; readonly name: string; readonly login: boolean; readonly update: Update | undefined } | undefined;
 		readonly agents: ReadonlyArray<{ readonly id: string; readonly name: string; readonly installed: boolean }>;
 		readonly history: ReadonlyArray<Entry>; readonly open: boolean; readonly trusted: boolean;
 	};

@@ -53,6 +53,8 @@ Wanda talks to agents over the [Agent Client Protocol](https://agentclientprotoc
 
 Claude Code and Codex need a small adapter. Wanda downloads a pinned version the first time you use one of them, so that first chat needs a network connection.
 
+The models you can choose come from the agent you have installed, so an old version lacks the newest ones. Wanda asks npm or Homebrew for the latest version and offers the update in the model menu. Set `wanda.checkAgentUpdates` to `false` to turn that off.
+
 Any other agent that speaks the protocol works too. Add it to your settings:
 
 ```json

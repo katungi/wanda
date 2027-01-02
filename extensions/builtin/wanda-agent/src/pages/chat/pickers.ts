@@ -27,7 +27,8 @@ export function drawPickers() {
 		modeButton.title = `${chosen.description ?? chosen.name} (Shift+Tab)`;
 	}
 	modelButton.replaceChildren(agentIcon(agent?.id), h('span', null, model?.replace(/ \(recommended\)$/i, '') ?? agent?.name ?? 'Choose an Agent'), icon('down'));
-	modelButton.title = agent ? `${agent.name}${model ? `, ${model}` : ''}` : 'Choose an agent';
+	modelButton.title = agent ? `${agent.name}${model ? `, ${model}` : ''}${agent.update ? ' (Update Available)' : ''}` : 'Choose an agent';
+	modelButton.classList.toggle('behind', !!agent?.update);
 }
 
 /** Shown at once; the agent's answer follows. */
@@ -60,10 +61,17 @@ function setting(option: Picker) {
 	select.value = option.value ?? '';
 	return h('label.menu-setting', null, h('span', null, option.name), h('span.grow'), select);
 }
+/** An old agent lists only the models it knows, which looks as if there were no others. */
+function updateNotice({ name, update }: NonNullable<State['agent']>) {
+	return update && h('div.menu-update', null, h('div', null, h('div', null, `${name} ${update.to} is out`), h('div.menu-detail', null, `You have ${update.from}, which can lack the latest models`)), h('span.grow'),
+		h('button.secondary.small', { title: update.command, onclick: () => { closeMenu(); post('update'); } }, 'Update'));
+}
 function modelMenu() {
 	const { agent, agents, options, progress } = chat.state;
 	const parts: Array<HTMLElement> = [h('div.agents', null, agents.filter(({ installed, id }) => installed || id === agent?.id).map(agentButton),
 		h('button.agent', { title: 'Set Up Agents', onclick: () => { closeMenu(); post('setup'); } }, icon('plus'), h('span', null, 'Add')))];
+	const notice = agent && updateNotice(agent);
+	if (notice) { parts.push(h('div.menu-section'), notice); }
 	const model = modelPicker();
 	if (model) {
 		const rows = model.values.map(choice => ({ text: `${choice.name} ${choice.description ?? ''}`, element: choiceRow(model, choice) }));
