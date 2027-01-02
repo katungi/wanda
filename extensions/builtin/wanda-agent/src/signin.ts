@@ -51,30 +51,42 @@ interface Attempt {
 	fiber?: Fiber.Fiber<void>;
 }
 
-/** What the page shows. It does not hear the link. */
-export interface SignInState {
-	/** `waiting` is for the browser. */
-	readonly phase: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'failed';
-	readonly agent?: { readonly id: string; readonly name: string; readonly terminal: boolean; readonly others: string; readonly ways: ReadonlyArray<{ readonly id: string; readonly name: string }> };
-	readonly account?: string | undefined;
-	readonly error?: string | undefined;
+/** The agent of a sign-in, as the page shows it. */
+interface SignInAgent {
+	readonly id: string;
+	readonly name: string;
+	/** Whether it can also sign in in a terminal. */
+	readonly terminal: boolean;
+	readonly others: string;
+	readonly ways: ReadonlyArray<{ readonly id: string; readonly name: string }>;
 }
+/** What the page shows. It does not hear the link. */
+export type SignInState =
+	| { readonly phase: 'idle' }
+	| { readonly phase: 'starting' | 'checking'; readonly agent: SignInAgent }
+	/** For the browser. The error is about the code before. */
+	| { readonly phase: 'waiting'; readonly agent: SignInAgent; readonly error: string | undefined }
+	| { readonly phase: 'done'; readonly agent: SignInAgent; readonly account: string | undefined }
+	| { readonly phase: 'failed'; readonly agent: SignInAgent; readonly error: string };
 
 const idle: SignInState = { phase: 'idle' };
-const stateOf = ({ agent: { id, name, login, signIn: { others, ways } }, stage }: Attempt): SignInState => ({
-	agent: { id, name, terminal: !!login, others, ways: ways.map(way => ({ id: way.id, name: way.name })) },
-	...$match(stage, {
-		Starting: (): SignInState => ({ phase: 'starting' }),
-		Waiting: ({ error }): SignInState => ({ phase: 'waiting', error }),
-		Sent: (): SignInState => ({ phase: 'checking' }),
-		Checking: (): SignInState => ({ phase: 'checking' }),
-		Done: ({ account }): SignInState => ({ phase: 'done', account }),
-		Failed: ({ error }): SignInState => ({ phase: 'failed', error }),
-	}),
-});
+function stateOf({ agent: { id, name, login, signIn: { others, ways } }, stage }: Attempt) {
+	const agent: SignInAgent = { id, name, terminal: !!login, others, ways: ways.map(way => ({ id: way.id, name: way.name })) };
+	return $match(stage, {
+		Starting: (): SignInState => ({ phase: 'starting', agent }),
+		Waiting: ({ error }): SignInState => ({ phase: 'waiting', agent, error }),
+		Sent: (): SignInState => ({ phase: 'checking', agent }),
+		Checking: (): SignInState => ({ phase: 'checking', agent }),
+		Done: ({ account }): SignInState => ({ phase: 'done', agent, account }),
+		Failed: ({ error }): SignInState => ({ phase: 'failed', agent, error }),
+	});
+}
+const over = ({ stage }: Attempt) => $is('Done')(stage) || $is('Failed')(stage);
 
 export interface SignInHost {
 	readonly changed: (state: SignInState) => void;
+	/** What a sign-in that worked brings about. Runs once for it, and who waits for the sign-in waits for this too. */
+	readonly done: (agentId: string) => Effect.Effect<void>;
 	readonly timeout?: number;
 	readonly grace?: number;
 }
@@ -146,7 +158,8 @@ export const makeSignIn = Effect.fnUntraced(function* (host: SignInHost) {
 		const ending = attempt;
 		attempt = undefined;
 		host.changed(idle);
-		return ending?.fiber ? Fiber.interrupt(ending.fiber) : Effect.void;
+		// What follows a sign-in that worked goes on.
+		return ending?.fiber && !over(ending) ? Fiber.interrupt(ending.fiber) : Effect.void;
 	});
 
 	const start = Effect.fn('SignIn.start')(function* (agent: SigningAgent, way?: string) {
@@ -154,12 +167,17 @@ export const makeSignIn = Effect.fnUntraced(function* (host: SignInHost) {
 			yield* cancel;
 		}
 		let own = attempt;
-		if (!own || $is('Done')(own.stage) || $is('Failed')(own.stage)) {
+		if (!own || over(own)) {
 			const { ways } = agent.signIn, { args } = ways.find(each => each.id === way) ?? ways[0];
 			const next: Attempt = { agent, stage: Starting(), output: '' };
 			own = attempt = next;
 			host.changed(stateOf(next));
-			next.fiber = yield* run(next, args).pipe(Effect.flatMap(stage => Effect.sync(() => { move(next, stage); })), Effect.forkIn(scope));
+			next.fiber = yield* run(next, args).pipe(
+				Effect.flatMap(stage => {
+					move(next, stage);
+					return $is('Done')(stage) ? host.done(agent.id) : Effect.void;
+				}),
+				Effect.forkIn(scope));
 		}
 		if (own.fiber) {
 			yield* Fiber.await(own.fiber);

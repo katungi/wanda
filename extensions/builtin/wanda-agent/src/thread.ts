@@ -29,6 +29,17 @@ const stopNotes = new Map([['max_tokens', 'The agent reached its output limit.']
 /** What of a chat changed: the item at an index, or `state` for all that has no name of its own. */
 export type Changed = number | 'state' | 'commands' | 'changes';
 
+/** A command of the agent, for a message that starts with `/`. */
+export interface Command {
+	readonly name: string;
+	readonly description: string;
+}
+/** How much of its context window the agent uses. */
+export interface Usage {
+	readonly used: number | null | undefined;
+	readonly size: number;
+}
+
 export interface ThreadHost {
 	readonly cwd: string | undefined;
 	readonly stopTimeout?: number;
@@ -94,8 +105,8 @@ export class Thread implements Session {
 	readonly changes: Changes;
 	readonly queue: Array<Message> = [];
 	options: ReadonlyArray<Picker> = [];
-	commands: ReadonlyArray<{ readonly name: string; readonly description: string }> = [];
-	usage: { readonly used: number | null | undefined; readonly size: number } | undefined;
+	commands: ReadonlyArray<Command> = [];
+	usage: Usage | undefined;
 	progress = '';
 
 	/** The turn that runs, or that is about to. */

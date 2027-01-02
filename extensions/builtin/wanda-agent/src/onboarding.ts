@@ -27,7 +27,7 @@ export const makeOnboarding = Effect.fnUntraced(function* ({ extensionUri }: Ext
 		switch (message.type) {
 			case 'ready':
 				post({
-					type: 'state', agent: settings.preferredAgent, agents: settings.detected, folder: !!chat.cwd,
+					type: 'state', agent: settings.preferredAgent, agents: settings.detected, folder: !!workspace.workspaceFolders?.length,
 					look: workspace.getConfiguration('window').get('autoDetectColorScheme') ? 'system' : looks.get(workspace.getConfiguration('workbench').get('colorTheme')),
 				});
 				return yield* refresh;

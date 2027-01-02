@@ -495,7 +495,7 @@ const signIn = Effect.fnUntraced(function* (flags: ReadonlyArray<string>, { sign
 	const file = path.join(folder, `signed-in-${signIns++}`);
 	const { command: node, args, env } = command('claude.js', ...flags);
 	const agent: SigningAgent = { id: 'fake', name: 'Fake', plan: '', bin: 'fake', signIn: { hosts, others: '', ways: [{ id: 'usual', name: 'Usual', args: [...args, 'auth', 'login'] }] } };
-	const signing = yield* makeSignIn({ grace: 200, timeout: 5000, changed: ({ phase }) => { phases.push(phase); }, ...options }).pipe(Effect.provideService(Agents, Agents.of({
+	const signing = yield* makeSignIn({ grace: 200, timeout: 5000, changed: ({ phase }) => { phases.push(phase); }, done: () => Effect.void, ...options }).pipe(Effect.provideService(Agents, Agents.of({
 		launch: () => Effect.die('not a chat'),
 		locate: () => missing ? Effect.fail(new AgentMissing({ message: 'Fake is not installed.' })) : Effect.succeed({ command: node, env: { ...env, SIGNED_IN: file } }),
 		detect: () => Effect.sync((): ReadonlyArray<AgentInfo> => [{ id: 'fake', name: 'Fake', plan: '', signIn: true, installed: true, signedIn: signedIn ?? fs.existsSync(file), account: 'Max' }]),
@@ -514,6 +514,16 @@ it.layer(Processes.layer, { excludeTestServices: true })('sign-in', test => {
 		const { phases, start } = yield* signIn(['browser']);
 		expect(yield* start).toMatchObject({ phase: 'done', account: 'Max', agent: { id: 'fake', terminal: false } });
 		expect(phases).toEqual(['starting', 'waiting', 'checking', 'done']);
+	}));
+
+	test.effect('what follows a sign-in happens once, before all who wait for it go on', () => Effect.gen(function* () {
+		const followed: Array<string> = [];
+		const { signing, begin, start } = yield* signIn([], { done: id => Effect.sleep('50 millis').pipe(Effect.andThen(Effect.sync(() => { followed.push(id); }))) });
+		const first = yield* begin, second = yield* Effect.forkChild(start);
+		signing.submit('right-code#state');
+		for (const running of [first, second]) {
+			expect([(yield* Fiber.join(running)).phase, followed]).toEqual(['done', ['fake']]);
+		}
 	}));
 
 	test.effect('signs in with a pasted code', () => Effect.gen(function* () {
@@ -538,7 +548,7 @@ it.layer(Processes.layer, { excludeTestServices: true })('sign-in', test => {
 		const { signing, begin } = yield* signIn(['picky']);
 		const running = yield* begin;
 		signing.submit('odd#state');
-		yield* until(() => signing.state.error !== undefined);
+		yield* until(() => signing.state.phase === 'waiting' && signing.state.error !== undefined);
 		expect([signing.state.phase, signing.link === undefined]).toEqual(['waiting', false]);
 		signing.submit('right-code#state');
 		expect((yield* Fiber.join(running)).phase).toBe('done');

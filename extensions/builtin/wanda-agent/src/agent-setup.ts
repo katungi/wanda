@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { Effect } from 'effect';
+import { Cause, Data, Effect, PubSub } from 'effect';
 import { Uri, env, window, workspace } from 'vscode';
 import { Agents, listAgents } from './agents.ts';
 import { editor, execute, showError } from './editor.ts';
@@ -9,15 +9,17 @@ import type { AgentSettings } from './settings.ts';
 import { canSignIn, makeSignIn } from './signin.ts';
 import type { SignInState } from './signin.ts';
 
-/** Who shows the agents, the chat panel, and what it has to do about them. */
-export interface AgentSetupHost {
+/** What the setup of the agents tells the chats. */
+export type AgentEvent = Data.TaggedEnum<{
 	/** The agents, or which of them to offer. */
-	readonly agentsChanged: () => void;
-	readonly signInChanged: (state: SignInState) => void;
+	AgentsChanged: object;
+	SignInChanged: { readonly signIn: SignInState };
 	/** The user wants to chat with this one. */
-	readonly chosen: (id: string) => Effect.Effect<void>;
-	readonly signedIn: (id: string) => Effect.Effect<void>;
-}
+	Chosen: { readonly id: string };
+	SignedIn: { readonly id: string };
+}>;
+const { AgentsChanged, SignInChanged, Chosen, SignedIn, $match } = Data.taggedEnum<AgentEvent>();
+export const matchAgentEvent = $match;
 
 const list = () => listAgents(workspace.getConfiguration('wanda').get('customAgents'));
 const agent = (id: string | undefined) => list().find(each => each.id === id);
@@ -30,11 +32,14 @@ const runInTerminal = (command: string | undefined) => Effect.sync(() => {
 	}
 });
 
+/** How a sign-in ended. One that could not begin has no agent. */
+type SignInEnd = SignInState | { readonly phase: 'failed'; readonly error: string };
+
 /** Which agents there are, which the user wants, and how each is made ready. For the chat, the setup page and the editor's own onboarding. */
 export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettings) {
 	const agents = yield* Agents;
-	let host: AgentSetupHost | undefined;
-	const signIn = yield* makeSignIn({ changed: state => { host?.signInChanged(state); } });
+	const events = yield* PubSub.unbounded<AgentEvent>();
+	const tell = (event: AgentEvent) => { PubSub.publishUnsafe(events, event); };
 
 	/** The agents for the picker of a chat. The one the chat has stays listed. */
 	const offered = (current: string | undefined) => {
@@ -46,14 +51,23 @@ export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettin
 	const refresh = Effect.gen(function* () {
 		const detected = yield* agents.detect(list());
 		yield* settings.saveDetected(detected);
-		host?.agentsChanged();
+		tell(AgentsChanged());
 		return detected;
 	});
+
+	const signIn = yield* makeSignIn({
+		changed: state => { tell(SignInChanged({ signIn: state })); },
+		done: id => refresh.pipe(
+			Effect.catch(error => Effect.logWarning('Looking for agents after a sign-in failed:', Cause.fail(error))),
+			Effect.andThen(Effect.sync(() => { tell(SignedIn({ id })); }))),
+	});
+	/** The agent the sign-in card is about. */
+	const signingIn = () => { const { state } = signIn; return state.phase === 'idle' ? undefined : state.agent.id; };
 
 	/** New chats start with this agent. */
 	const prefer = Effect.fn('AgentSetup.prefer')(function* (id: string) {
 		yield* settings.prefer(id);
-		yield* host?.chosen(id) ?? Effect.void;
+		tell(Chosen({ id }));
 	});
 
 	/** The agents to offer in chats, and the one that new chats start with. No selection offers all of them. */
@@ -63,21 +77,17 @@ export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettin
 		if (id && agent(id)) {
 			yield* prefer(id);
 		}
-		host?.agentsChanged();
+		tell(AgentsChanged());
 	});
 
 	/** Gives how it ended. */
 	const signInTo = Effect.fn('AgentSetup.signInTo')(function* (id: string, way?: string) {
 		const wanted = agent(id);
 		if (!canSignIn(wanted)) {
-			const failed: SignInState = { phase: 'failed', error: `${wanted?.name ?? 'This agent'} cannot sign in from here.` };
+			const failed: SignInEnd = { phase: 'failed', error: `${wanted?.name ?? 'This agent'} cannot sign in from here.` };
 			return failed;
 		}
-		const state = yield* signIn.start(wanted, way);
-		if (state.phase === 'done') {
-			yield* refresh;
-			yield* host?.signedIn(id) ?? Effect.void;
-		}
+		const state: SignInEnd = yield* signIn.start(wanted, way);
 		return state;
 	});
 
@@ -99,7 +109,7 @@ export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettin
 		switch (message.type) {
 			case 'login': return yield* current ? setUp(current, true) : Effect.void;
 			case 'signIn': {
-				const id = signIn.state.agent?.id ?? current;
+				const id = signingIn() ?? current;
 				yield* message.instead ? signIn.cancel : Effect.void;
 				return yield* id ? signInTo(id, message.method ?? undefined) : Effect.void;
 			}
@@ -108,7 +118,7 @@ export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettin
 			case 'signInCopy': return yield* withLink(link => editor(() => env.clipboard.writeText(link)));
 			case 'signInCancel': return yield* signIn.cancel;
 			case 'signInTerminal': {
-				const command = agent(signIn.state.agent?.id)?.login;
+				const command = agent(signingIn())?.login;
 				yield* signIn.cancel;
 				return yield* runInTerminal(command);
 			}
@@ -119,8 +129,8 @@ export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettin
 		settings, agent, offered, refresh, prefer, choose, signInTo, setUp, receive,
 		get signInState() { return signIn.state; },
 		cancelSignIn: signIn.cancel,
-		/** From now on this host hears of changes. */
-		serve: (next: AgentSetupHost) => { host = next; },
+		/** What happens from a subscription on. */
+		events: PubSub.subscribe(events),
 	};
 });
 export type AgentSetup = Effect.Success<ReturnType<typeof makeAgentSetup>>;

@@ -1,4 +1,4 @@
-// What the pages (media/) and the editor's own onboarding ask for.
+// What the pages (src/pages/) and the editor's own onboarding ask for.
 import { Schema } from 'effect';
 import type { AgentInfo } from './agents.ts';
 import type { ChangedFile } from './changes.ts';
@@ -8,7 +8,7 @@ import type { Item } from './items.ts';
 import type { Picker } from './pickers.ts';
 import { maybe } from './protocol.ts';
 import type { SignInState } from './signin.ts';
-import type { Thread } from './thread.ts';
+import type { Command, Usage } from './thread.ts';
 
 const id = Schema.String;
 const plain = <const T extends string>(type: T) => Schema.Struct({ type: Schema.Literal(type) });
@@ -25,7 +25,7 @@ const ChatMessage = Schema.Union([
 	plain('newChat'),
 	Schema.Struct({ type: Schema.Literal('openThread'), id }),
 	Schema.Struct({ type: Schema.Literal('deleteThread'), id }),
-	// Without a path they are about every changed file.
+	// Without a path these are about every changed file.
 	Schema.Struct({ type: Schema.Literal('keep'), path: maybe(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal('undo'), path: maybe(Schema.String) }),
 	Schema.Struct({ type: Schema.Literal('review'), path: maybe(Schema.String) }),
@@ -70,7 +70,7 @@ export const decodeAgentId = Schema.decodeUnknownEffect(Schema.Struct({ id }));
 
 // What the pages hear.
 
-interface FileName {
+export interface FileName {
 	readonly uri: string;
 	readonly name: string;
 }
@@ -85,11 +85,11 @@ export type ToChatPage =
 	| { readonly type: 'files'; readonly query: string; readonly files: ReadonlyArray<FileName & { readonly path: string }> }
 	| { readonly type: 'signIn'; readonly signIn: SignInState }
 	| { readonly type: 'items'; readonly thread: string; readonly items: ReadonlyArray<readonly [number, Item]> }
-	| { readonly type: 'commands'; readonly commands: Thread['commands'] }
+	| { readonly type: 'commands'; readonly commands: ReadonlyArray<Command> }
 	| { readonly type: 'changes'; readonly changes: ReadonlyArray<ChangedFile> }
-	| { readonly type: 'thread'; readonly id: string; readonly items: ReadonlyArray<Item>; readonly changes: ReadonlyArray<ChangedFile>; readonly commands: Thread['commands'] }
+	| { readonly type: 'thread'; readonly id: string; readonly items: ReadonlyArray<Item>; readonly changes: ReadonlyArray<ChangedFile>; readonly commands: ReadonlyArray<Command> }
 	| {
-		readonly type: 'state'; readonly thread: string; readonly title: string; readonly running: boolean; readonly waiting: boolean; readonly progress: string; readonly usage: Thread['usage'];
+		readonly type: 'state'; readonly thread: string; readonly title: string; readonly running: boolean; readonly waiting: boolean; readonly progress: string; readonly usage: Usage | undefined;
 		readonly queue: ReadonlyArray<string>; readonly mode?: Picker | undefined; readonly options: ReadonlyArray<Picker>;
 		readonly agent: { readonly id: string; readonly name: string; readonly login: boolean } | undefined;
 		readonly agents: ReadonlyArray<{ readonly id: string; readonly name: string; readonly installed: boolean }>;
