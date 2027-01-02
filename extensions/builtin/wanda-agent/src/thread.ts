@@ -1,5 +1,6 @@
-import { Cause, Deferred, Effect, Fiber } from 'effect';
+import { Cause, Data, Deferred, Effect, Exit, Fiber } from 'effect';
 import type { Context, Scope } from 'effect';
+import { ask } from './acp.ts';
 import type { Agent } from './agents.ts';
 import { Changes } from './changes.ts';
 import type { Connection, Connections, Session } from './connections.ts';
@@ -12,10 +13,8 @@ import { modeOf, pickersOf, sessionModes, withValue } from './pickers.ts';
 import type { Picker } from './pickers.ts';
 import { carried, followsUser, unrestricted } from './preferences.ts';
 import type { Preferences } from './preferences.ts';
-import { fieldsOf } from './protocol.ts';
-import type { Permission, SessionUpdate, ToolCall } from './protocol.ts';
-import { makeShared } from './shared.ts';
-import type { Shared } from './shared.ts';
+import { offersOf, requests } from './protocol.ts';
+import type { Ask, Fields, Offers, Permission, SessionUpdate, ToolCall } from './protocol.ts';
 import { Transcript } from './transcript.ts';
 
 /** How long an agent may take to end its turn once asked. */
@@ -25,10 +24,10 @@ const defaultStartTimeout = 60_000;
 /** The code of the protocol for an agent that is signed out. */
 const authRequired = -32000;
 
-const stopNotes = new Map<unknown, string>([['max_tokens', 'The agent reached its output limit.'], ['max_turn_requests', 'The agent reached its step limit.'], ['refusal', 'The agent declined to continue.']]);
+const stopNotes = new Map([['max_tokens', 'The agent reached its output limit.'], ['max_turn_requests', 'The agent reached its step limit.'], ['refusal', 'The agent declined to continue.']]);
 
-/** What of a chat changed: one of its items, `options` for its pickers, or `state` for all else that surrounds them. */
-export type Changed = 'item' | 'state' | 'options' | 'commands' | 'changes';
+/** What of a chat changed: the item at an index, or `state` for all that has no name of its own. */
+export type Changed = number | 'state' | 'commands' | 'changes';
 
 export interface ThreadHost {
 	readonly cwd: string | undefined;
@@ -39,7 +38,9 @@ export interface ThreadHost {
 	readonly preferences: (agentId: string) => Preferences;
 	/** Undefined forgets the choice. */
 	readonly savePreference: (agentId: string, id: string, value: string | undefined, everywhere: boolean) => Effect.Effect<void>;
-	readonly changed: (thread: Thread, what: Changed, index?: number) => void;
+	/** What the agent offers to choose, its mode left out: the next chat shows it until its agent runs. */
+	readonly saveOptions: (agentId: string, options: ReadonlyArray<Picker>) => Effect.Effect<void>;
+	readonly changed: (thread: Thread, what: Changed) => void;
 	/** Does not wait until it is saved. */
 	readonly save: (thread: Thread) => Effect.Effect<void>;
 }
@@ -54,6 +55,21 @@ interface Opened {
 	readonly connection: Connection;
 	readonly id: string;
 }
+/** An `Opened` with what the agent offers in it. */
+interface Offered {
+	readonly id: string;
+	readonly offers: Offers;
+}
+
+/** The session of a chat. */
+type SessionState = Data.TaggedEnum<{
+	/** The next message opens it. */
+	Closed: object;
+	/** Also while the saved choices are taken over. */
+	Opening: { readonly fiber: Fiber.Fiber<Opened, ChatFailure> };
+	Open: { readonly session: Opened };
+}>;
+const { Closed, Opening, Open, $is: isSession, $match: matchSession } = Data.taggedEnum<SessionState>();
 
 /** One message and what the agent does with it. */
 interface Turn {
@@ -84,9 +100,7 @@ export class Thread implements Session {
 
 	/** The turn that runs, or that is about to. */
 	private turn: Turn | undefined;
-	/** Set once the agent has the session, and until it ends. */
-	private session: Opened | undefined;
-	private readonly opening: Shared<Opened, ChatFailure>;
+	private session: SessionState = Closed();
 
 	private readonly host: ThreadHost;
 	private readonly connections: Context.Service.Shape<typeof Connections>;
@@ -97,19 +111,12 @@ export class Thread implements Session {
 		this.host = host;
 		this.connections = connections;
 		this.scope = scope;
-		this.opening = makeShared(scope, { keep: true });
 		this.id = saved.id;
 		this.agentId = saved.agentId ?? undefined;
 		this.sessionId = saved.sessionId ?? undefined;
 		this.title = saved.title ?? '';
 		this.updated = saved.updated ?? Date.now();
-		this.transcript = new Transcript(saved, what => {
-			if (what === 'questions') {
-				host.changed(this, 'state');
-			} else {
-				host.changed(this, 'item', what);
-			}
-		});
+		this.transcript = new Transcript(saved, what => { host.changed(this, what); });
 		this.changes = new Changes(saved.changes ?? [], scope, () => { host.changed(this, 'changes'); });
 	}
 
@@ -130,13 +137,31 @@ export class Thread implements Session {
 
 	/** Whether what the agent does belongs to the chat: it works on a turn. */
 	private get listening() {
-		return this.session !== undefined && this.running;
+		return isSession('Open')(this.session) && this.running;
 	}
 
 	// Sessions
 
-	/** Starts or reopens the agent's session once. A caller that is interrupted does not end it for the others. */
-	readonly ensure = Effect.suspend(() => this.opening.run('session', this.open));
+	/** Gives the session, which it starts or reopens first. A caller that is interrupted does not end that for the others. */
+	readonly ensure = Effect.suspend(() => matchSession(this.session, {
+		Closed: () => this.startOpening,
+		Opening: ({ fiber }) => Fiber.join(fiber),
+		Open: ({ session }) => Effect.succeed(session),
+	}));
+
+	private readonly startOpening = Effect.gen({ self: this }, function* () {
+		const fiber: Fiber.Fiber<Opened, ChatFailure> = yield* this.open.pipe(
+			Effect.onExit(exit => {
+				if (isSession('Opening')(this.session) && this.session.fiber === fiber) {
+					this.session = Exit.isSuccess(exit) ? Open({ session: exit.value }) : Closed();
+					return Effect.void;
+				}
+				return Exit.isSuccess(exit) ? this.leave(exit.value) : Effect.void; // The chat was closed, or the agent ended.
+			}),
+			Effect.forkIn(this.scope));
+		this.session = Opening({ fiber });
+		return yield* Fiber.join(fiber);
+	});
 
 	private readonly open = Effect.gen({ self: this }, function* () {
 		const { cwd } = this.host;
@@ -156,31 +181,31 @@ export class Thread implements Session {
 		if (this.sessionId && !reopened && !this.empty) {
 			this.transcript.push({ k: 'note', text: `${agent.name} could not reopen this chat, so it continues without the earlier messages.` });
 		}
-		const config = reopened ?? (yield* this.begin(connection, cwd));
-		const id = reopened ? this.sessionId : config['sessionId'];
-		if (typeof id !== 'string') {
-			return yield* new ChatError({ message: `${agent.name} did not start a chat.` });
-		}
-		yield* connection.attach(id, this).pipe(Effect.onError(() => this.leave({ connection, id })));
+		const { id, offers } = reopened ?? (yield* this.begin(connection, cwd));
 		const session: Opened = { connection, id };
-		this.session = session;
 		this.sessionId = id;
-		this.setOptions(pickersOf(config, this.options));
-		for (const [option, value] of carried(this.host.preferences(agent.id), this.options)) {
+		yield* this.setOptions(pickersOf(offers, this.options));
+		yield* Effect.forEach(carried(this.host.preferences(agent.id), this.options), ([option, value]) => this.choose(session, option, value).pipe(
 			// The agent can have dropped this choice.
-			yield* this.choose(option, value).pipe(Effect.catch(error => Effect.logWarning(`${agent.name}: the saved choice of ${option} was not taken over:`, Cause.fail(error))));
-		}
+			Effect.catch(error => Effect.logWarning(`${agent.name}: the saved choice of ${option} was not taken over:`, Cause.fail(error)))), { discard: true }).pipe(
+			Effect.onInterrupt(() => this.leave(session)));
 		this.setProgress('');
 		return session;
 	}).pipe(Effect.onError(() => Effect.sync(() => { this.setProgress(''); })));
 
 	/** Asks the agent for a new session. One that arrives after the chat was closed is closed too. */
 	private readonly begin = Effect.fnUntraced({ self: this }, function* (connection: Connection, cwd: string) {
-		const asked = yield* this.request(connection, 'session/new', { cwd, mcpServers: [] }).pipe(Effect.forkIn(this.scope, { startImmediately: true }));
-		return yield* Fiber.join(asked).pipe(Effect.onInterrupt(() => Fiber.join(asked).pipe(
-			Effect.flatMap(({ sessionId: id }) => typeof id === 'string' ? this.leave({ connection, id }) : Effect.void),
+		const asked = yield* this.request(connection, requests.newSession, { cwd, mcpServers: [] }).pipe(Effect.forkIn(this.scope, { startImmediately: true }));
+		const { sessionId: id, offers } = yield* Fiber.join(asked).pipe(Effect.onInterrupt(() => Fiber.join(asked).pipe(
+			Effect.flatMap(({ sessionId }) => sessionId === undefined ? Effect.void : this.leave({ connection, id: sessionId })),
 			Effect.ignore,
 			Effect.forkIn(this.scope))));
+		if (id === undefined) {
+			return yield* new ChatError({ message: `${this.name} did not start a chat.` });
+		}
+		yield* connection.attach(id, this).pipe(Effect.onError(() => this.leave({ connection, id })));
+		const offered: Offered = { id, offers };
+		return offered;
 	});
 
 	/** Asks the agent for a session it had before. Undefined if it does not have it. */
@@ -190,7 +215,8 @@ export class Thread implements Session {
 			return undefined;
 		}
 		yield* connection.attach(sessionId, this);
-		return yield* this.request(connection, capabilities.resume ? 'session/resume' : 'session/load', { sessionId, cwd, mcpServers: [] }).pipe(
+		return yield* this.request(connection, capabilities.resume ? requests.resumeSession : requests.loadSession, { sessionId, cwd, mcpServers: [] }).pipe(
+			Effect.map((offers): Offered => ({ id: sessionId, offers })),
 			Effect.onInterrupt(() => this.leave({ connection, id: sessionId })),
 			Effect.onError(() => Effect.sync(() => { connection.detach(sessionId); })),
 			// Any other failure can be over the next time, so the chat keeps its session.
@@ -200,17 +226,16 @@ export class Thread implements Session {
 	/** Ends a session. The agent goes on for its other chats. */
 	private leave({ connection: { client, capabilities, detach }, id }: Opened) {
 		detach(id);
-		return capabilities.close ? this.request({ client }, 'session/close', { sessionId: id }).pipe(Effect.ignore, Effect.forkIn(this.scope, { startImmediately: true }), Effect.asVoid) : Effect.void;
+		return capabilities.close ? this.request({ client }, requests.closeSession, { sessionId: id }).pipe(Effect.ignore, Effect.forkIn(this.scope, { startImmediately: true }), Effect.asVoid) : Effect.void;
 	}
 
 	/** For all but a prompt, which takes as long as it takes. */
-	private request({ client }: Pick<Connection, 'client'>, method: string, params: object) {
-		return client.request(method, params).pipe(
+	private request<Reply>({ client }: Pick<Connection, 'client'>, what: Ask<Reply>, params: Fields) {
+		return ask(client, what, params).pipe(
 			Effect.timeoutOrElse({
 				duration: this.host.startTimeout ?? defaultStartTimeout,
 				orElse: () => Effect.fail(new ChatError({ message: `${this.name} did not answer in time. Send the message again, or restart it with Restart Agents.` })),
-			}),
-			Effect.map(fieldsOf));
+			}));
 	}
 
 	private get name() {
@@ -225,8 +250,11 @@ export class Thread implements Session {
 	}
 
 	private setOptions(options: ReadonlyArray<Picker>) {
-		this.options = options;
-		this.host.changed(this, 'options');
+		return Effect.suspend(() => {
+			this.options = options;
+			this.host.changed(this, 'state');
+			return this.agentId ? this.host.saveOptions(this.agentId, options.filter(option => option !== this.mode)) : Effect.void;
+		});
 	}
 
 	get mode() {
@@ -234,28 +262,23 @@ export class Thread implements Session {
 	}
 
 	/** Gives the choice to the agent. Undefined if there was nothing to change. */
-	private readonly choose = Effect.fnUntraced({ self: this }, function* (id: string, value: string) {
+	private readonly choose = Effect.fnUntraced({ self: this }, function* ({ connection, id: sessionId }: Opened, id: string, value: string) {
 		const option = this.options.find(each => each.id === id), choice = option?.values.find(candidate => candidate.value === value);
 		if (!option || !choice || option.value === value) {
 			return undefined;
 		}
-		const { session } = this;
-		if (!session) {
-			return yield* new ChatError({ message: 'The agent stopped.' });
-		}
-		const { connection, id: sessionId } = session;
-		const result = yield* id === sessionModes
-			? this.request(connection, 'session/set_mode', { sessionId, modeId: value })
-			: this.request(connection, 'session/set_config_option', { sessionId, configId: id, value });
-		this.setOptions(pickersOf(result, withValue(this.options, id, value)));
+		const offers = yield* id === sessionModes
+			? this.request(connection, requests.setMode, { sessionId, modeId: value })
+			: this.request(connection, requests.setOption, { sessionId, configId: id, value });
+		yield* this.setOptions(pickersOf(offers, withValue(this.options, id, value)));
 		return { option, choice };
 	});
 
 	/** A choice of the user, which later chats take over. */
 	readonly configure = Effect.fn('Thread.configure')({ self: this }, function* (id: string, value: string) {
 		// Until the agent runs, the page shows what it offered last time, so only then can the choice be looked up.
-		yield* this.ensure;
-		const chosen = yield* this.choose(id, value);
+		const session = yield* this.ensure;
+		const chosen = yield* this.choose(session, id, value);
 		if (chosen && this.agentId) {
 			// Undefined forgets the one before: the next chat starts as the agent does by itself.
 			yield* this.host.savePreference(this.agentId, id, unrestricted(chosen.choice) ? undefined : value, followsUser(chosen.option));
@@ -318,8 +341,8 @@ export class Thread implements Session {
 			Effect.andThen(Effect.sleep(this.host.stopTimeout ?? defaultStopTimeout)),
 			Effect.andThen(Effect.suspend(() => client.close(new AgentClosed({ message: `${this.name} did not stop when asked, so Wanda closed it. It starts again with your next message.`, reason: 'unresponsive' })).pipe(Effect.forkIn(this.scope)))),
 			Effect.forkChild);
-		const { stopReason } = fieldsOf(yield* client.request('session/prompt', { sessionId: id, prompt: promptOf(turn.message, connection) }).pipe(Effect.ensuring(Fiber.interrupt(closing))));
-		const note = stopNotes.get(stopReason);
+		const { stopReason } = yield* ask(client, requests.prompt, { sessionId: id, prompt: promptOf(turn.message, connection) }).pipe(Effect.ensuring(Fiber.interrupt(closing)));
+		const note = stopNotes.get(stopReason ?? '');
 		if (note) {
 			this.transcript.push({ k: 'note', text: note });
 		}
@@ -385,8 +408,7 @@ export class Thread implements Session {
 	}
 
 	onDisconnect() {
-		this.session = undefined;
-		this.opening.forget('session');
+		this.session = Closed();
 		this.host.changed(this, 'state');
 	}
 
@@ -406,8 +428,8 @@ export class Thread implements Session {
 			case 'available_commands_update':
 				this.commands = (update.availableCommands ?? []).map(({ name, description }) => ({ name, description: (description ?? '').slice(0, 200) }));
 				return this.host.changed(this, 'commands');
-			case 'config_option_update': return this.setOptions(pickersOf(update, this.options));
-			case 'current_mode_update': return this.mode && this.setOptions(withValue(this.options, this.mode.id, update.currentModeId));
+			case 'config_option_update': return yield* this.setOptions(pickersOf(offersOf(update), this.options));
+			case 'current_mode_update': return this.mode && (yield* this.setOptions(withValue(this.options, this.mode.id, update.currentModeId)));
 			case 'usage_update':
 				if (update.size) {
 					this.usage = { used: update.used, size: update.size };
@@ -467,10 +489,9 @@ export class Thread implements Session {
 	/** Ends what the chat does, its session included, also one that is still being opened. */
 	readonly close = Effect.gen({ self: this }, function* () {
 		yield* this.stop;
-		yield* this.opening.cancel('session');
 		const { session } = this;
-		this.session = undefined;
-		yield* session ? this.leave(session) : Effect.void;
+		this.session = Closed();
+		yield* matchSession(session, { Closed: () => Effect.void, Opening: ({ fiber }) => Fiber.interrupt(fiber), Open: ({ session: open }) => this.leave(open) });
 	});
 }
 

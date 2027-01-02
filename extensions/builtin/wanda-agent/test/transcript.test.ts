@@ -3,11 +3,12 @@ import { expect, it } from '@effect/vitest';
 import { Effect, Fiber } from 'effect';
 import { providerErrorIn, stepOf } from '../src/dialects.ts';
 import { pickersOf } from '../src/pickers.ts';
+import { offersOf } from '../src/protocol.ts';
 import type { ToolCall } from '../src/protocol.ts';
 import { Transcript } from '../src/transcript.ts';
 
 const make = () => {
-	const changed: Array<number | 'questions'> = [];
+	const changed: Array<number | 'state'> = [];
 	const transcript = new Transcript({ id: 'chat' }, what => { changed.push(what); });
 	const say = (call: ToolCall, started = false) => transcript.step(stepOf(call, '/work'), started);
 	return { transcript, changed, say };
@@ -23,7 +24,7 @@ it('a command reads as the user would type it', () => {
 });
 
 it('a choice without a name goes by its value', () => {
-	expect(pickersOf({ configOptions: [{ type: 'select', id: 'model', category: 'model', options: [{ value: 'large' }, { value: 'small', name: 'Small' }] }] }, [])[0]?.values.map(({ name }) => name)).toEqual(['large', 'Small']);
+	expect(pickersOf(offersOf({ configOptions: [{ type: 'select', id: 'model', category: 'model', options: [{ value: 'large' }, { value: 'small', name: 'Small' }] }] }), [])[0]?.values.map(({ name }) => name)).toEqual(['large', 'Small']);
 });
 
 it('a step takes over what is new and keeps the rest', () => {

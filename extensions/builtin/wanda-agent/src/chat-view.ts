@@ -16,6 +16,7 @@ import type { Run } from './editor.ts';
 import { file } from './files.ts';
 import { decodeChatMessage } from './messages.ts';
 import type { ChatMessage, Selection, ToChatPage } from './messages.ts';
+import type { Picker } from './pickers.ts';
 import { fieldsOf } from './protocol.ts';
 import { makeFileSearch } from './search.ts';
 import type { FileSearch } from './search.ts';
@@ -47,7 +48,7 @@ export class ChatView implements WebviewViewProvider, ThreadHost, AgentSetupHost
 	current: Thread;
 
 	private readonly threads = new Map<string, Thread>();
-	private readonly dirty = new Set<number | Changed>();
+	private readonly dirty = new Set<Changed>();
 
 	private readonly context: ExtensionContext;
 	private readonly services: Services;
@@ -94,13 +95,13 @@ export class ChatView implements WebviewViewProvider, ThreadHost, AgentSetupHost
 		return this.services.setup.settings.savePreference(agentId, id, value, everywhere).pipe(Effect.catch(error => Effect.logWarning('Saving a choice failed:', Cause.fail(error))));
 	}
 
-	changed(thread: Thread, what: Changed, index?: number) {
-		if (what === 'options' && thread.agentId) {
-			// Without the mode: a new chat waits for its own.
-			this.services.run(this.services.setup.settings.saveOptions(thread.agentId, thread.options.filter(option => option !== thread.mode)));
-		}
+	saveOptions(agentId: string, options: ReadonlyArray<Picker>) {
+		return this.services.setup.settings.saveOptions(agentId, options).pipe(Effect.catch(error => Effect.logWarning('Saving what an agent offers failed:', Cause.fail(error))));
+	}
+
+	changed(thread: Thread, what: Changed) {
 		if (thread === this.current && this.services.page.isOpen) {
-			this.dirty.add(index ?? what);
+			this.dirty.add(what);
 			this.services.stale.openUnsafe();
 		}
 	}
@@ -128,7 +129,7 @@ export class ChatView implements WebviewViewProvider, ThreadHost, AgentSetupHost
 		if (dirty.has('changes')) {
 			this.post({ type: 'changes', changes: current.changes.list(this.cwd ?? '') });
 		}
-		if (dirty.has('state') || dirty.has('options')) {
+		if (dirty.has('state')) {
 			this.sendState();
 		}
 		dirty.clear();

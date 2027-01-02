@@ -21,7 +21,7 @@ export const makeOnboarding = Effect.fnUntraced(function* ({ extensionUri }: Ext
 	let panel: WebviewPanel | undefined;
 
 	const post = (message: ToOnboardingPage) => { void panel?.webview.postMessage(message); };
-	const refresh = shared.run('agents', setup.refresh.pipe(Effect.flatMap(agents => Effect.sync(() => { post({ type: 'agents', agents }); }))));
+	const refresh = shared('agents', setup.refresh.pipe(Effect.flatMap(agents => Effect.sync(() => { post({ type: 'agents', agents }); }))));
 
 	const receive = Effect.fnUntraced(function* (message: OnboardingMessage) {
 		switch (message.type) {

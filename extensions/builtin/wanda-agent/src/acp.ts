@@ -4,7 +4,7 @@ import { AgentClosed, AgentRefused, messageOf } from './errors.ts';
 import type { Launch } from './processes.ts';
 import { Processes, exitOf } from './processes.ts';
 import { fieldsOf } from './protocol.ts';
-import type { Fields } from './protocol.ts';
+import type { Ask, Fields } from './protocol.ts';
 
 /** Far more than an agent has to say at once, images included. */
 const defaultMaxMessage = 16 << 20;
@@ -42,6 +42,9 @@ const { Text, Ended, Failed, $match } = Data.taggedEnum<Output>();
 
 const any = Schema.optional(Schema.Unknown);
 const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ id: any, method: any, params: any, result: any, error: any })));
+
+/** Sends a request, and gives what Wanda reads of its reply. */
+export const ask = <Reply>(client: AcpClient, { method, read }: Ask<Reply>, params: Fields) => client.request(method, params).pipe(Effect.map(reply => read(fieldsOf(reply))));
 
 /** Runs a handler. What an agent sends must not end the extension host. */
 const guard = (run: () => Effect.Effect<void>) => Effect.suspend(run).pipe(Effect.catchCause(cause => Effect.logError(Cause.pretty(cause))));

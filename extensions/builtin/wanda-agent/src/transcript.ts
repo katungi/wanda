@@ -13,9 +13,9 @@ export class Transcript {
 	private readonly list: Array<Item>;
 	private readonly waiting = new Map<string, Deferred.Deferred<PermissionOutcome>>();
 	/** An item by its index, or how many questions wait. */
-	private readonly changed: (what: number | 'questions') => void;
+	private readonly changed: (what: number | 'state') => void;
 
-	constructor(saved: SavedThread, changed: (what: number | 'questions') => void) {
+	constructor(saved: SavedThread, changed: (what: number | 'state') => void) {
 		this.items = this.list = savedItems(saved);
 		this.changed = changed;
 		this.list.forEach(settle);
@@ -130,7 +130,7 @@ export class Transcript {
 		const question = yield* Deferred.make<PermissionOutcome>();
 		this.edit(id, item => { item.ask = options.map(({ optionId, name, kind }) => ({ id: optionId, name, kind })); });
 		this.waiting.set(id, question);
-		this.changed('questions');
+		this.changed('state');
 		return yield* Deferred.await(question);
 	});
 
@@ -150,7 +150,7 @@ export class Transcript {
 				item.rejected = option.kind.startsWith('reject') || item.rejected;
 			}
 		});
-		this.changed('questions');
+		this.changed('state');
 		yield* Deferred.succeed(question, outcome);
 	});
 
