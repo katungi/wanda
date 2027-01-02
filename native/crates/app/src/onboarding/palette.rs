@@ -4,7 +4,6 @@
 use gpui::Aurora;
 use gpui::{Rgba, SharedString};
 
-use super::timeline::smoothstep;
 use super::view::text;
 
 type Color = [f32; 3];
@@ -73,29 +72,62 @@ impl IconVariant {
     }
 
     pub fn palette(self) -> Palette {
-        let dark = Palette {
-            base: color(0x030C14),
-            body: color(0x058B73),
-            light: color(0x816C4A),
-            text: color(0xF7FFF9),
-            muted: color(0xE0F5ED),
-            button: color(0xF7FFF9),
-            button_text: color(0x06221B),
-        };
         match self {
-            IconVariant::Jade => dark,
-            IconVariant::Midnight => Palette { base: color(0x040714), body: color(0x264296), light: color(0x5A66A0), muted: color(0xDCE4FA), button_text: color(0x0E1630), ..dark },
-            IconVariant::Porcelain => Palette {
-                base: color(0xD6D0C2),
-                body: color(0x16181C),
-                light: color(0x1E1E1E),
-                text: color(0x1C1A16),
-                muted: color(0x3E3A32),
-                button: color(0x1F1D19),
-                button_text: color(0xF9F7F0),
+            IconVariant::Jade => Palette {
+                base: color(0x06120D),
+                body: color(0x058B73),
+                light: color(0x816C4A),
+                text: color(0xEFFAF4),
+                muted: color(0xE0F5ED),
+                card: color(0x0F241B),
+                hi: color(0x09A47B),
+                ink: color(0x06120D),
+                pop: color(0xC8FD38),
             },
-            IconVariant::Tangerine => Palette { base: color(0x160703), body: color(0xBE4616), light: color(0x8C5A32), muted: color(0xFBE6DA), button_text: color(0x2C1005), ..dark },
-            IconVariant::Lavender => Palette { base: color(0x0E091E), body: color(0x7058BE), light: color(0x78698C), muted: color(0xE9E3FB), button_text: color(0x1D1340), ..dark },
+            IconVariant::Midnight => Palette {
+                base: color(0x070A16),
+                body: color(0x264296),
+                light: color(0x5A66A0),
+                text: color(0xEFF3FF),
+                muted: color(0xDCE4FA),
+                card: color(0x131A33),
+                hi: color(0x6480F5),
+                ink: color(0x070A16),
+                pop: color(0xFF7942),
+            },
+            IconVariant::Porcelain => Palette {
+                base: color(0x11100D),
+                body: color(0x6B6552),
+                light: color(0x8C7F66),
+                text: color(0xF7F5EC),
+                muted: color(0xE8E4D8),
+                card: color(0x25231D),
+                hi: color(0xD8D2C1),
+                ink: color(0x11100D),
+                pop: color(0xFC4F1E),
+            },
+            IconVariant::Tangerine => Palette {
+                base: color(0x140804),
+                body: color(0xBE4616),
+                light: color(0x8C5A32),
+                text: color(0xFFF1EA),
+                muted: color(0xFBE6DA),
+                card: color(0x2B130A),
+                hi: color(0xEA5F20),
+                ink: color(0x140804),
+                pop: color(0xFD99A6),
+            },
+            IconVariant::Lavender => Palette {
+                base: color(0x0C0816),
+                body: color(0x7058BE),
+                light: color(0x78698C),
+                text: color(0xF3EFFF),
+                muted: color(0xE9E3FB),
+                card: color(0x1E1733),
+                hi: color(0x9D8AF2),
+                ink: color(0x0C0816),
+                pop: color(0xD4FF4A),
+            },
         }
     }
 }
@@ -104,34 +136,22 @@ impl IconVariant {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub base: Color,
+    /// The two lights of the welcome's aurora.
     pub body: Color,
     pub light: Color,
     pub text: Color,
     pub muted: Color,
-    pub button: Color,
-    pub button_text: Color,
+    /// A surface that is not chosen.
+    pub card: Color,
+    /// A surface that is, and the rings that fill it.
+    pub hi: Color,
+    /// Words on `hi`, and the dark stripes in the rings.
+    pub ink: Color,
+    /// The one bright stripe in every few.
+    pub pop: Color,
 }
 
 impl Palette {
-    pub fn mix(&self, to: &Palette, t: f32) -> Palette {
-        let t = smoothstep(t);
-        // Unlike `lerp`, exactly `b` at the end.
-        let mix = |a: Color, b: Color| std::array::from_fn(|i| a[i] * (1. - t) + b[i] * t);
-        Palette {
-            base: mix(self.base, to.base),
-            body: mix(self.body, to.body),
-            light: mix(self.light, to.light),
-            text: mix(self.text, to.text),
-            muted: mix(self.muted, to.muted),
-            button: mix(self.button, to.button),
-            button_text: mix(self.button_text, to.button_text),
-        }
-    }
-
-    pub fn is_light(&self) -> bool {
-        self.base.iter().sum::<f32>() > 1.5
-    }
-
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     /// The glow and the background in these colors; where it is and what it looks like is up to the caller.
     pub fn aurora(&self) -> Aurora {
@@ -175,16 +195,10 @@ mod tests {
             let behind = std::array::from_fn(|i| (palette.base[i] + palette.body[i] * 0.5).min(1.));
             assert!(contrast(palette.text, behind) >= 4.5, "{icon:?} headline {}", contrast(palette.text, behind));
             assert!(contrast(palette.muted, behind) >= 4.5, "{icon:?} text {}", contrast(palette.muted, behind));
-            assert!(contrast(palette.button, palette.button_text) >= 7., "{icon:?} button");
+            assert!(contrast(palette.text, palette.card) >= 7., "{icon:?} card {}", contrast(palette.text, palette.card));
+            assert!(contrast(palette.ink, palette.hi) >= 4.5, "{icon:?} chosen {}", contrast(palette.ink, palette.hi));
             assert!(contrast(icon.background(), icon.foreground()) >= 4.5, "{icon:?} icon");
         }
-    }
-
-    #[test]
-    fn a_change_starts_and_ends_at_the_palettes() {
-        let (from, to) = (IconVariant::Jade.palette(), IconVariant::Porcelain.palette());
-        assert_eq!(from.mix(&to, 0.), from);
-        assert_eq!(from.mix(&to, 1.), to);
     }
 
     #[test]

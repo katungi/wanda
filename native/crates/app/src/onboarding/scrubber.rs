@@ -8,7 +8,6 @@ use gpui::{AnyElement, Bounds, Context, MouseButton, Pixels, SharedString, Windo
 
 use super::Onboarding;
 use super::palette::rgba;
-use super::sound::Cue;
 use super::timeline::{INTRO_END, IntroConfig, lerp};
 
 pub struct Scrubber {
@@ -62,7 +61,6 @@ impl Onboarding {
         if name == "time" {
             self.clock.pause();
             self.clock.seek(share * INTRO_END);
-            self.sound.stop(Cue::Score);
         } else if let Some((_, least, most)) = PARAMETERS.iter().find(|(other, ..)| *other == name) {
             *parameter(&mut self.config, name) = lerp(*least, *most, share);
         }
@@ -105,6 +103,9 @@ impl Onboarding {
         self.navigation = super::state::Navigation::new();
         self.leaves_at = None;
         self.appears_at = None;
+        self.repaint = None;
+        self.star_rang = false;
+        self.choices.clear();
         self.clock.pause();
         self.clock.seek(0.);
         self.start_with(config, window, cx);

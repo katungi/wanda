@@ -3,6 +3,7 @@
 //!
 //! - [`timeline`] is the launch as a function of time, [`state`] which step shows and how steps change.
 //! - [`overlay`] is the transparent window over the display that shows the light until the real window takes over.
+//! - [`rings`] are the stripes that bring a step or a choice, [`surface`] the cards to choose from.
 //! - [`Onboarding`] is the view in the workbench's window; `workbench/onboarding.rs` starts, covers and ends it.
 
 mod agents;
@@ -15,25 +16,28 @@ mod overlay;
 mod palette;
 #[cfg(target_os = "macos")]
 pub use overlay::{active_display, window_bounds};
+mod rings;
 mod scrubber;
 mod sound;
 mod state;
+mod surface;
 pub mod timeline;
 mod view;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Context, FocusHandle, SharedString, Task, WeakEntity, Window};
+use gpui::{Bounds, Context, FocusHandle, Pixels, Point, SharedString, Task, WeakEntity, Window};
 
 use crate::workbench::Workbench;
 use clock::Clock;
 use palette::{IconVariant, Palette};
 use sound::{Cue, Sound};
 use state::{Direction, Motion, Navigation, Step};
-use timeline::{BUTTON_HOVER_MS, BUTTON_PRESS_MS, INTRO_END, IntroConfig, LOGO_AT, PALETTE_MS, STEP_ENTER_MS, STEP_EXIT_MS, progress, smoothstep};
+use timeline::{BUTTON_HOVER_MS, BUTTON_PRESS_MS, INTRO_END, IntroConfig, LOGO_AT, REPAINT_FLIP_MS, REPAINT_MS, STAR_RINGS_AT, STEP_COVER_MS, smoothstep};
 
 pub use agents::RUN as RUN_AGENT;
 
@@ -98,13 +102,15 @@ enum Intro {
 enum Touch {
     Hover,
     Press,
-    /// Selected, or open.
-    Chosen,
 }
 
-/// Whether the control `id` is one of the things a step lets the user choose from.
-fn is_option(id: &str) -> bool {
-    ["icon-", "import-", "agent-", "look-"].iter().any(|group| id.starts_with(group)) && !id.starts_with("agent-default-") && !["agent-retry", "agent-sign-in"].contains(&id)
+/// Another icon's colors on their way over the window.
+#[derive(Clone, Copy)]
+struct Repaint {
+    from: Palette,
+    at: f32,
+    /// The middle of the icon, if it was on screen.
+    origin: Option<[f32; 2]>,
 }
 
 pub struct Onboarding {
@@ -119,14 +125,22 @@ pub struct Onboarding {
     reduces_motion: bool,
     sound: Sound,
     icon: IconVariant,
-    /// The palette the background left, and when.
-    palette_from: Palette,
-    palette_at: f32,
+    repaint: Option<Repaint>,
+    /// The middle of the button that led to the shown step, from where the rings uncovered it.
+    sweep_from: Option<[f32; 2]>,
+    star_rang: bool,
     /// When the window began to appear by itself, without a light on the desktop.
     appears_at: Option<f32>,
     /// When the onboarding began to give the workbench back.
     leaves_at: Option<f32>,
     touches: HashMap<(Touch, SharedString), Motion>,
+    choices: HashMap<SharedString, surface::Choice>,
+    /// Where the controls were drawn last.
+    places: Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>,
+    /// The control the pointer pressed last, and where.
+    pressed_at: Option<(SharedString, Point<Pixels>)>,
+    /// Whether a card of the frame has a strip that moves.
+    has_strip: bool,
     /// The controls of the frame in reading order, which Tab walks.
     controls: Vec<SharedString>,
     focused: Option<SharedString>,
@@ -177,12 +191,16 @@ impl Onboarding {
             reduces_motion: workbench.is_motion_reduced(),
             sound: Sound::new(muted),
             icon,
-            // The light on the desktop is jade, whatever the icon.
-            palette_from: icon.palette(),
-            palette_at: f32::NEG_INFINITY,
+            repaint: None,
+            sweep_from: None,
+            star_rang: false,
             appears_at: None,
             leaves_at: None,
             touches: HashMap::new(),
+            choices: HashMap::new(),
+            places: Rc::default(),
+            pressed_at: None,
+            has_strip: false,
             controls: Vec::new(),
             focused: None,
             import: import::Import::new(),
@@ -221,9 +239,6 @@ impl Onboarding {
         self.clock.seek(at);
         self.clock.start();
         self.appears_at = Some(at);
-        if self.clock.speed() == 1. && !self.reduces_motion {
-            self.sound.play_from(Cue::Score, at);
-        }
         window.activate_window();
         cx.notify();
     }
@@ -247,7 +262,6 @@ impl Onboarding {
         drop(intro);
         if self.clock.now() < INTRO_END {
             self.clock.seek(INTRO_END);
-            self.sound.fade_out(Cue::Score, 900.);
         }
         self.clock.start();
         window.focus(&self.focus, cx);
@@ -265,8 +279,7 @@ impl Onboarding {
     }
 
     fn palette(&self, now: f32) -> Palette {
-        let duration = if self.reduces_motion { 1. } else { PALETTE_MS };
-        self.palette_from.mix(&self.icon.palette(), progress(now, self.palette_at, duration))
+        self.repaint.filter(|repaint| now - repaint.at < REPAINT_FLIP_MS).map_or_else(|| self.icon.palette(), |repaint| repaint.from)
     }
 
     fn touch(&self, touch: Touch, id: &str) -> Motion {
@@ -279,27 +292,38 @@ impl Onboarding {
             _ if self.reduces_motion => 1.,
             Touch::Hover => BUTTON_HOVER_MS,
             Touch::Press => BUTTON_PRESS_MS,
-            Touch::Chosen => 300.,
         };
         self.touches.entry((touch, SharedString::from(id.to_owned()))).or_insert(Motion::resting(0.)).send(if on { 1. } else { 0. }, duration, now);
         cx.notify();
     }
 
-    fn hover(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
-        self.send_touch(Touch::Hover, id, on, cx);
-        // An option that arrives under a resting pointer was not passed over.
-        if on && is_option(id) && self.clock.now() >= self.navigation.changed_at() + STEP_EXIT_MS + STEP_ENTER_MS {
-            self.sound.pass_over();
-        }
+    /// The rings that bring another icon's colors, while they run.
+    fn repainting(&self, now: f32) -> Option<Repaint> {
+        self.repaint.filter(|repaint| now - repaint.at < REPAINT_MS)
+    }
+
+    /// Whether the rings of a step change are on screen.
+    fn is_sweeping(&self, now: f32) -> bool {
+        !self.reduces_motion && self.navigation.is_sweeping(now)
+    }
+
+    /// How long the last step stays after the user left it.
+    fn cover_ms(&self) -> f32 {
+        if self.reduces_motion { 0. } else { STEP_COVER_MS }
+    }
+
+    /// The middle of the control `id` where it was drawn last.
+    fn middle_of(&self, id: &str) -> Option<[f32; 2]> {
+        self.places.borrow().get(id).map(|place| [place.center().x.into(), place.center().y.into()])
     }
 
     fn is_animating(&self, now: f32) -> bool {
         now < INTRO_END
             || self.appears_at.is_some_and(|at| now - at < WINDOW_FADE_MS)
             || self.leaves_at.is_some()
-            || self.navigation.is_moving(12, now)
-            || now - self.palette_at < PALETTE_MS
-            || self.sound.is_fading()
+            || self.is_sweeping(now)
+            || self.repainting(now).is_some()
+            || self.choices.values().any(|choice| choice.is_moving(now))
             || self.touches.values().any(|motion| motion.is_moving(now))
             || self.import.is_moving(now)
             || self.appearance.is_moving(now)
@@ -309,7 +333,13 @@ impl Onboarding {
     /// Moves everything that follows the clock rather than the user.
     fn follow_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> f32 {
         let now = self.clock.tick();
-        self.sound.tick();
+        if !self.star_rang && now >= STAR_RINGS_AT {
+            self.star_rang = true;
+            // Not when the launch was skipped or runs slowly.
+            if now < INTRO_END && self.clock.speed() == 1. {
+                self.sound.play(Cue::StarRings);
+            }
+        }
         if now >= INTRO_END && self.navigation.step() == Step::Intro && !self.has_overlay() {
             self.end_intro(window, cx);
         }
@@ -334,22 +364,18 @@ impl Onboarding {
         }
         self.navigation.intro_ended();
         if self.request.kind == Kind::Full {
-            self.sound.fade_in(Cue::Ambience, 5000.);
             self.import.look_for_sources(cx);
             self.detect_agents(window, cx);
         }
     }
 
     fn reveal_ms(&self) -> f32 {
-        STEP_EXIT_MS + self.grow_ms() + REVEAL_REST_MS + REVEAL_FADE_MS
+        self.cover_ms() + self.grow_ms() + REVEAL_REST_MS + REVEAL_FADE_MS
     }
 
     /// Fades the onboarding out over the workbench.
     fn leave(&mut self, now: f32, cx: &mut Context<Self>) {
         self.leaves_at = Some(now);
-        for cue in [Cue::Score, Cue::Ambience] {
-            self.sound.fade_out(cue, 500.);
-        }
         if self.request.kind == Kind::Full {
             self.store(COMPLETED_KEY, "true", cx);
         }
@@ -373,22 +399,16 @@ impl Onboarding {
 
     fn go(&mut self, step: Step, direction: Direction, cx: &mut Context<Self>) {
         let now = self.clock.tick();
-        if !self.navigation.go(step, direction, now) {
+        if !self.navigation.go(step, now) {
             return;
         }
         self.focused = None;
-        self.sound.fade_out(Cue::Score, 1400.);
+        self.sweep_from = self.middle_of(if direction == Direction::Forward { "next" } else { "back" });
         self.sound.play(match (step, direction) {
             (Step::EditorReveal, _) => Cue::Reveal,
             (_, Direction::Forward) => Cue::Advance,
             (_, Direction::Backward) => Cue::Back,
         });
-        // The steps with options are silent but for what the user does there.
-        if step == Step::Welcome {
-            self.sound.fade_in(Cue::Ambience, 5000.);
-        } else {
-            self.sound.fade_out(Cue::Ambience, 900.);
-        }
         if step == Step::EditorReveal {
             self.store(COMPLETED_KEY, "true", cx);
         }
@@ -399,10 +419,13 @@ impl Onboarding {
 
     fn choose_icon(&mut self, icon: IconVariant, cx: &mut Context<Self>) {
         let now = self.clock.tick();
-        self.sound.play(Cue::Icon(IconVariant::ALL.iter().position(|other| *other == icon).unwrap_or(0)));
+        self.sound.switch(true);
         if icon != self.icon {
-            self.palette_from = self.palette(now);
-            self.palette_at = now;
+            // The icon is the upper part of its control, over its name.
+            let id = IconVariant::ALL.iter().position(|other| *other == icon).map(|index| format!("icon-{index}"));
+            let place = id.and_then(|id| self.places.borrow().get(id.as_str()).copied());
+            let origin = place.map(|place| [place.center().x.into(), f32::from(place.origin.y) + f32::from(place.size.width) / 2.]);
+            self.repaint = (!self.reduces_motion).then(|| Repaint { from: self.palette(now), at: now, origin });
             self.icon = icon;
             let _ = self.workbench.update(cx, |workbench, cx| workbench.set_onboarding_setting("window.appIcon", icon.setting().into(), cx));
         }
@@ -412,6 +435,10 @@ impl Onboarding {
     /// Runs the control `id`, however it was pressed.
     fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.leaves_at.is_some() || self.clock.now() < timeline::BUTTON_AT {
+            return;
+        }
+        // A second press while the rings still cover the step is not one on the next.
+        if matches!(id, "next" | "back") && self.navigation.is_covering(self.clock.now()) {
             return;
         }
         match id {
@@ -469,6 +496,7 @@ impl Onboarding {
         if modifiers.platform || modifiers.control || modifiers.alt {
             return false;
         }
+        self.pressed_at = None;
         if keystroke.key == "f2" && scrubber::Scrubber::is_available() {
             self.scrubber.toggle();
             cx.notify();
@@ -513,11 +541,7 @@ impl Onboarding {
             None if by > 0 => 0,
             None => count - 1,
         };
-        let next = controls[next as usize].clone();
-        if is_option(&next) && self.focused.as_ref() != Some(&next) {
-            self.sound.pass_over();
-        }
-        self.focused = Some(next);
+        self.focused = Some(controls[next as usize].clone());
     }
 
     /// The arrows walk a row: the icons, which follow at once, or whatever group has the focus.
@@ -545,8 +569,13 @@ impl Onboarding {
             self.ambient_frame = None;
             window.request_animation_frame();
         } else if window.is_window_active() && !self.reduces_motion && self.clock.is_running() && self.ambient_frame.is_none() {
+            let pause = match self.navigation.shown(self.cover_ms(), now) {
+                Step::Intro | Step::Welcome => 33,
+                _ if self.has_strip => rings::STRIP_TICK_MS as u64,
+                _ => return,
+            };
             self.ambient_frame = Some(cx.spawn(async move |onboarding, cx| {
-                cx.background_executor().timer(Duration::from_millis(33)).await;
+                cx.background_executor().timer(Duration::from_millis(pause)).await;
                 let _ = onboarding.update(cx, |onboarding, cx| {
                     onboarding.ambient_frame = None;
                     cx.notify();

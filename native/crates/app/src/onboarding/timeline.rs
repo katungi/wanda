@@ -1,8 +1,7 @@
 //! The launch sequence as a function of time: what the desktop's dimming, the light, the logo and the first words look
 //! like after a number of milliseconds. Nothing here reads a clock, touches a window or draws.
 //!
-//! To tune the launch, change [`IntroConfig`], [`GLOW_KEYFRAMES`] and the `*_AT` constants; the score in
-//! `port/tools/generate/onboarding-sounds.py` follows the same marks.
+//! To tune the launch, change [`IntroConfig`], [`GLOW_KEYFRAMES`] and the `*_AT` constants.
 
 /// Every timing below is in milliseconds from the first frame.
 pub const LOGO_AT: f32 = 4000.;
@@ -10,7 +9,7 @@ pub const LOGO_MS: f32 = 2150.;
 pub const WAND_AT: f32 = 4050.;
 pub const STAR_AT: f32 = 4480.;
 pub const DRAW_MS: f32 = 850.;
-/// The star is at its largest: its bell rings and its light runs over the window.
+/// The star is at its largest: its cue sounds and its light runs over the window.
 pub const STAR_RINGS_AT: f32 = STAR_AT + 0.65 * DRAW_MS;
 pub const HEADLINE_AT: f32 = 5390.;
 pub const SUBTITLE_AT: f32 = 5530.;
@@ -23,10 +22,14 @@ pub const UNDIM_MS: f32 = 700.;
 
 pub const BUTTON_HOVER_MS: f32 = 150.;
 pub const BUTTON_PRESS_MS: f32 = 100.;
-pub const STEP_EXIT_MS: f32 = 210.;
-pub const STEP_ENTER_MS: f32 = 450.;
-pub const ELEMENT_STAGGER_MS: f32 = 75.;
-pub const PALETTE_MS: f32 = 1200.;
+/// When the rings of a step change have covered the window, and when they have left it again.
+pub const STEP_COVER_MS: f32 = 520.;
+pub const STEP_SWEEP_MS: f32 = 1060.;
+/// The rings that bring another icon's colors, and when the words on them change theirs.
+pub const REPAINT_MS: f32 = 1000.;
+pub const REPAINT_FLIP_MS: f32 = 230.;
+/// The rings that fill or empty a card.
+pub const BURST_MS: f32 = 1100.;
 pub const EDITOR_REVEAL_MS: f32 = 850.;
 
 /// What shapes the desktop part of the launch. Times are fractions of `duration_ms`.
@@ -167,10 +170,6 @@ pub fn reveal_easing(t: f32) -> f32 {
 /// How words, buttons and steps arrive.
 pub fn rise_easing(t: f32) -> f32 {
     cubic_bezier(t, 0.18, 0.8, 0.24, 1.)
-}
-
-pub fn exit_easing(t: f32) -> f32 {
-    cubic_bezier(t, 0.4, 0., 0.8, 0.2)
 }
 
 pub fn editor_easing(t: f32) -> f32 {

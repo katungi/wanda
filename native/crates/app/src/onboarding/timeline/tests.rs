@@ -102,7 +102,7 @@ fn the_window_fits_every_display() {
 
 #[test]
 fn easings_start_and_end_where_they_should() {
-    for easing in [reveal_easing, rise_easing, exit_easing, editor_easing] {
+    for easing in [reveal_easing, rise_easing, editor_easing] {
         assert_eq!((easing(-1.), easing(0.), easing(1.), easing(2.)), (0., 0., 1., 1.));
         let samples: Vec<f32> = (0..=100).map(|step| easing(step as f32 / 100.)).collect();
         assert!(samples.windows(2).all(|pair| pair[1] >= pair[0] - 1e-3));

@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use super::import::note;
 use super::palette::rgba;
-use super::view::{page, risen, text};
+use super::surface::backed;
+use super::view::{page, text};
 use super::{Onboarding, Touch};
 use crate::commands::Outcome;
 
@@ -23,6 +24,9 @@ const SIGN_IN: &str = "wanda.agents.signIn";
 const CANCEL_SIGN_IN: &str = "wanda.agents.cancelSignIn";
 /// The extension host starts while the launch plays.
 const ATTEMPTS: usize = 60;
+/// The cells that keep moving at the end of a chosen agent, and how wide they are together.
+const STRIP: i32 = 12;
+const STRIP_WIDTH: f32 = 72.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Readiness {
@@ -286,11 +290,11 @@ impl Onboarding {
 
     pub(super) fn agent_selection(&mut self, now: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.agents.seen = true;
-        let height: f32 = window.viewport_size().height.into();
+        let (width, height): (f32, f32) = (window.viewport_size().width.into(), window.viewport_size().height.into());
         let title = self.step_title(text("whoWith", "Who do you code with?"), text("chooseAgents", "Choose the agents you'd like to use with Wanda."), now, window);
         let palette = self.palette(now);
         let content = match self.agents.found.clone() {
-            Some(agents) => self.agent_cards(&agents, now, cx),
+            Some(agents) => self.agent_cards(&agents, [((width - 88.) / 2.).min(356.), (height * 0.095).clamp(54., 74.)], now, cx),
             None if self.agents.failed => {
                 let reason = self.agents.failure.clone().map(|reason| note(reason, rgba(palette.muted, 0.6)));
                 let retry = self.quiet_button("agent-retry", text("retry", "Look again"), cx);
@@ -299,10 +303,11 @@ impl Onboarding {
             None => div().h(px(200.)).flex().items_center().child(note(text("lookingForAgents", "Looking for your agents…"), rgba(palette.muted, 0.7))),
         };
         let button = self.primary_button(text("continue", "Continue →"), cx);
-        page(height).child(title).child(risen(content, self.element_motion(2, now))).child(risen(button, self.element_motion(3, now))).into_any_element()
+        page(height).child(title).child(content.flex_none()).child(button).into_any_element()
     }
 
-    fn agent_cards(&mut self, agents: &[Agent], now: f32, cx: &mut Context<Self>) -> Div {
+    /// The agents in two columns of cards of `width` and `height`, and what the choice leads to.
+    fn agent_cards(&mut self, agents: &[Agent], [width, height]: [f32; 2], now: f32, cx: &mut Context<Self>) -> Div {
         let palette = self.palette(now);
         let mut cards = Vec::new();
         for agent in agents {
@@ -321,27 +326,24 @@ impl Onboarding {
                 (Readiness::NotInstalled, true) => text("willInstall", "Installs after setup"),
             };
             let ready = agent.readiness == Readiness::Ready;
-            let dot = div().size(px(6.)).rounded(px(3.)).flex_none().bg(rgba(palette.text, if ready { 0.95 } else { 0.3 }));
-            let check = self.touch(Touch::Chosen, &id).value(now);
-            let card = self.card(id, agent.name.clone().into(), chosen, now, cx);
-            let card = card.w(px(228.)).h(px(66.)).px(px(13.)).flex().items_center().gap(px(12.)).child(mark).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(agent.name.clone()))
-                    .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(rgba(palette.muted, 0.72)).child(dot).child(div().truncate().child(state))),
-            );
-            let card = card.child(self.glyph("check", 16., rgba(palette.text, check)));
+            let (card, face) = self.card(id, agent.name.clone().into(), chosen, STRIP, now, cx);
+            let dot = div().size(px(6.)).flex_none().bg(rgba(face.text, if ready { 1. } else { 0.35 }));
+            let words = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(agent.name.clone()))
+                .child(div().flex().items_center().gap(px(6.)).text_size(px(12.)).text_color(rgba(face.text, if chosen { 0.85 } else { 0.75 })).child(dot).child(div().truncate().child(state)));
+            // The words end before the star and the strip, chosen or not.
+            let card = card.w(px(width)).h(px(height)).pl(px(12.)).pr(px(STRIP_WIDTH + 34.)).flex().items_center().gap(px(14.)).child(mark).child(backed(words, face.ground).flex_1().min_w_0());
             // The star of the one new chats start with; a press on another chosen one makes it that.
             let star = chosen.then(|| {
                 let id = SharedString::from(format!("agent-default-{}", agent.id));
                 let hover = self.touch(Touch::Hover, &id).value(now);
-                let star = self.glyph(if is_default { "star-full" } else { "star-empty" }, 13., rgba(palette.text, if is_default { 1. } else { 0.4 + 0.5 * hover }));
+                let star = self.glyph(if is_default { "star-full" } else { "star-empty" }, 13., rgba(face.text, if is_default { 1. } else { 0.55 + 0.45 * hover }));
                 let label = crate::nls::localize_args("rscode/workbench/onboarding#makeDefault", "Start new chats with {0}", &[&agent.name]);
-                self.pressable(id, label, cx).occlude().absolute().right(px(5.)).top(px(5.)).size(px(20.)).flex().items_center().justify_center().rounded(px(6.)).child(star)
+                self.pressable(id, label, cx).occlude().absolute().right(px(STRIP_WIDTH + 6.)).top(px(height / 2. - 11.)).size(px(22.)).flex().items_center().justify_center().rounded(px(4.)).bg(face.ground).child(star)
             });
             cards.push(div().relative().child(card).children(star));
         }
@@ -369,7 +371,7 @@ impl Onboarding {
             .flex_col()
             .items_center()
             .gap(px(18.))
-            .child(div().flex().flex_wrap().justify_center().gap(px(12.)).max_w(px(730.)).children(cards))
+            .child(div().flex().flex_wrap().justify_center().gap(px(8.)).max_w(px(730.)).children(cards))
             .child(div().h(px(40.)).child(note(line, rgba(palette.muted, 0.72))))
             .children(sign_in_button)
     }

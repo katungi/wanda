@@ -9,14 +9,15 @@ use serde_json::{Value, json};
 
 use super::palette::rgba;
 use super::state::Step;
-use super::timeline::{EDITOR_REVEAL_MS, STEP_EXIT_MS, editor_easing, lerp, progress, smoothstep};
-use super::view::{page, risen, text};
+use super::surface::tinted;
+use super::timeline::{EDITOR_REVEAL_MS, editor_easing, lerp, progress, smoothstep};
+use super::view::{page, text};
 use super::{Onboarding, REVEAL_FADE_MS, REVEAL_REST_MS, Touch};
 use crate::theme::ThemeKind;
 use crate::workbench::Workbench;
 
 const AGENT_VIEW: &str = "workbench.view.extension.wanda-agent";
-const PANEL_RADIUS: f32 = 16.;
+const PANEL_RADIUS: f32 = 6.;
 
 /// Fonts for code that come with a system or are widely installed.
 const FONTS: [&str; 12] = ["SF Mono", "Menlo", "JetBrains Mono", "Fira Code", "Cascadia Code", "Geist Mono", "IBM Plex Mono", "Source Code Pro", "Hack", "Monaco", "Consolas", "DejaVu Sans Mono"];
@@ -136,7 +137,7 @@ impl Onboarding {
             let gone = if self.step() == Step::Completed { 1. } else { 0. };
             return Reveal { background_gone: gone, grown: gone, editor_gone: gone };
         }
-        let starts = self.navigation.changed_at() + STEP_EXIT_MS;
+        let starts = self.navigation.changed_at() + self.cover_ms();
         let t = progress(now, starts, self.grow_ms());
         let rests = starts + self.grow_ms() + REVEAL_REST_MS;
         Reveal { background_gone: smoothstep((t - 0.55) / 0.45), grown: editor_easing(t), editor_gone: smoothstep(progress(now, rests, REVEAL_FADE_MS)) }
@@ -220,25 +221,23 @@ impl Onboarding {
         let place = self.appearance.place.clone();
         let editor = self.look(0.).map(|look| {
             div()
+                .flex_none()
                 .relative()
                 .w(size.width)
                 .h(size.height)
                 .rounded(px(PANEL_RADIUS))
                 .overflow_hidden()
-                .shadow(vec![gpui::BoxShadow { color: rgba([0., 0.04, 0.05], 0.36).into(), offset: gpui::point(px(0.), px(18.)), blur_radius: px(24.), spread_radius: px(-4.), inset: false }])
                 .child(small_editor(&look, size, cx))
                 .child(canvas(move |bounds, _, _| place.set(Some(bounds)), |_, _, _, _| ()).absolute().inset_0())
         });
-        // On the way into the workbench the editor waits for its turn while the rest leaves.
-        let editor_motion = if self.step() == Step::EditorReveal { (1., 0.) } else { self.element_motion(3, now) };
         let controls = self.look_controls(now, cx);
         let button = self.primary_button(text("openWanda", "Open Wanda →"), cx);
         page(height)
             .gap(px((height * 0.03).clamp(12., 30.)))
             .child(title)
-            .child(risen(controls, self.element_motion(2, now)))
-            .children(editor.map(|editor| risen(editor, editor_motion)))
-            .child(risen(button, self.element_motion(4, now)))
+            .child(controls.flex_none())
+            .children(editor)
+            .child(button)
             .into_any_element()
     }
 
@@ -261,10 +260,8 @@ impl Onboarding {
         let mut segments = Vec::new();
         for (option, label, chosen) in options {
             let id = SharedString::from(format!("look-{option}"));
-            if self.touch(Touch::Chosen, &id).target() != f32::from(u8::from(*chosen)) {
-                self.send_touch(Touch::Chosen, &id, *chosen, cx);
-            }
-            let (hover, chosen_soft) = (self.touch(Touch::Hover, &id).value(now), self.touch(Touch::Chosen, &id).value(now));
+            let hover = self.touch(Touch::Hover, &id).value(now);
+            let (ground, color) = if *chosen { (palette.hi, rgba(palette.ink, 1.)) } else { (palette.card, rgba(palette.text, lerp(0.75, 1., hover))) };
             segments.push(
                 self.pressable(id, format!("{name}: {label}"), cx)
                     .aria_selected(*chosen)
@@ -272,10 +269,10 @@ impl Onboarding {
                     .h(px(26.))
                     .flex()
                     .items_center()
-                    .rounded(px(13.))
+                    .rounded(px(3.))
                     .whitespace_nowrap()
-                    .bg(rgba(palette.text, 0.17 * chosen_soft + 0.05 * hover * (1. - chosen_soft)))
-                    .text_color(rgba(palette.text, lerp(0.62, 1., chosen_soft.max(hover * 0.8))))
+                    .bg(rgba(tinted(ground, palette.text, 0.08 * hover), 1.))
+                    .text_color(color)
                     .child(label.clone()),
             );
         }
@@ -284,8 +281,8 @@ impl Onboarding {
             .items_center()
             .gap(px(9.))
             .text_size(px(12.5))
-            .child(div().text_color(rgba(palette.muted, 0.6)).child(name))
-            .child(div().flex().gap(px(2.)).p(px(3.)).rounded(px(16.)).bg(rgba(palette.text, 0.07)).children(segments))
+            .child(div().text_color(rgba(palette.muted, 0.7)).child(name))
+            .child(div().flex().gap(px(2.)).p(px(3.)).rounded(px(4.)).bg(rgba(palette.card, 1.)).children(segments))
             .into_any_element()
     }
 

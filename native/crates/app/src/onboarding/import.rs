@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, Div, FontWeight, Image, ImageFormat, SharedString, Stateful, Window, canvas, div, img, prelude::*, px, svg};
+use gpui::{AnyElement, Context, Div, FontWeight, Image, ImageFormat, SharedString, Window, canvas, div, img, prelude::*, px, svg};
 
 use super::palette::rgba;
 use super::sound::Cue;
 use super::state::{Motion, Step};
+use super::surface::backed;
 use super::timeline::{Rect, lerp, smoothstep};
-use super::view::{page, risen, text};
-use super::{Onboarding, Touch, logo};
+use super::view::{page, text};
+use super::{Onboarding, logo};
 use crate::nls::{localize_args, localize_key};
 use crate::settings_import::{self, Source};
 
@@ -304,23 +305,6 @@ impl Onboarding {
         }
     }
 
-    /// A name with a picture that can be chosen.
-    pub(super) fn card(&mut self, id: SharedString, label: SharedString, chosen: bool, now: f32, cx: &mut Context<Self>) -> Stateful<Div> {
-        if self.touch(Touch::Chosen, &id).target() != f32::from(u8::from(chosen)) {
-            self.send_touch(Touch::Chosen, &id, chosen, cx);
-        }
-        let palette = self.palette(now);
-        let (hover, chosen_soft) = (self.touch(Touch::Hover, &id).value(now), self.touch(Touch::Chosen, &id).value(now));
-        let press = self.touch(Touch::Press, &id).value(now);
-        self.pressable(id, label, cx)
-            .aria_selected(chosen)
-            .rounded(px(10.))
-            .bg(rgba(palette.text, 0.055 + 0.05 * hover + 0.08 * chosen_soft - 0.04 * press))
-            .border_1()
-            .border_color(rgba(palette.text, 0.55 * chosen_soft))
-            .text_color(rgba(palette.text, lerp(0.86, 1., hover.max(chosen_soft))))
-    }
-
     /// A codicon in the onboarding's colors.
     pub(super) fn glyph(&self, name: &str, size: f32, color: gpui::Rgba) -> gpui::Svg {
         svg().external_path(crate::codicons::svg_path(&self.app_root, name).to_string_lossy().into_owned()).flex_none().size(px(size)).text_color(color)
@@ -361,7 +345,7 @@ impl Onboarding {
             _ => text("continue", "Continue →"),
         };
         let button = self.primary_button(label, cx);
-        page(height).child(title).child(risen(content, self.element_motion(2, now))).child(risen(button, self.element_motion(3, now))).into_any_element()
+        page(height).child(title).child(content.flex_none()).child(button).into_any_element()
     }
 
     fn import_choice(&mut self, now: f32, cx: &mut Context<Self>) -> Div {
@@ -371,13 +355,13 @@ impl Onboarding {
         let mut cards = Vec::new();
         for (index, name) in names.into_iter().enumerate() {
             let icon = self.editor_icon(index, 52.);
-            let card = self.card(format!("import-source-{index}").into(), name.into(), chosen == Some(index), now, cx);
-            cards.push(card.w(px(128.)).h(px(122.)).flex().flex_col().items_center().justify_center().gap(px(12.)).text_size(px(13.)).child(icon).child(name).into_any_element());
+            let (card, face) = self.card(format!("import-source-{index}").into(), name.into(), chosen == Some(index), 4, now, cx);
+            cards.push(card.w(px(128.)).h(px(122.)).flex().flex_col().items_center().justify_center().gap(px(12.)).text_size(px(13.)).child(icon).child(backed(name, face.ground)).into_any_element());
         }
         let fresh = text("fresh", "Start fresh");
-        let sparkle = div().size(px(52.)).flex().items_center().justify_center().child(self.glyph("sparkle", 30., rgba(palette.text, 0.9)));
-        let card = self.card("import-fresh".into(), fresh.clone(), chosen.is_none(), now, cx);
-        cards.push(card.w(px(128.)).h(px(122.)).flex().flex_col().items_center().justify_center().gap(px(12.)).text_size(px(13.)).child(sparkle).child(fresh).into_any_element());
+        let (card, face) = self.card("import-fresh".into(), fresh.clone(), chosen.is_none(), 4, now, cx);
+        let sparkle = div().size(px(52.)).flex().items_center().justify_center().child(self.glyph("sparkle", 30., rgba(face.text, 1.)));
+        cards.push(card.w(px(128.)).h(px(122.)).flex().flex_col().items_center().justify_center().gap(px(12.)).text_size(px(13.)).child(sparkle).child(backed(fresh, face.ground)).into_any_element());
         let opened = self.import.opened.value(now);
         let below = match (&self.import.stage, chosen, &self.import.contents) {
             (Stage::Failed(error), ..) => note(error.clone().into(), rgba(palette.text, 0.9)).into_any_element(),
@@ -391,7 +375,7 @@ impl Onboarding {
             .flex_col()
             .items_center()
             .gap(px(22.))
-            .child(div().flex().flex_wrap().justify_center().gap(px(14.)).max_w(px(720.)).children(cards))
+            .child(div().flex().flex_wrap().justify_center().gap(px(8.)).max_w(px(720.)).children(cards))
             .child(div().h(px(84.)).flex().flex_col().items_center().justify_center().child(below))
     }
 
@@ -406,23 +390,13 @@ impl Onboarding {
         let mut pills = Vec::new();
         for (index, part) in Part::ALL.into_iter().enumerate().filter(|(index, _)| counts[*index] > 0) {
             let wanted = self.import.wanted[index];
-            let icon = self.glyph(if wanted { "check" } else { part.icon() }, 14., rgba(palette.text, if wanted { 1. } else { 0.5 }));
-            let pill = self.card(format!("import-part-{index}").into(), part.name().into(), wanted, now, cx);
-            pills.push(
-                pill.rounded(px(18.))
-                    .h(px(36.))
-                    .px(px(14.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(13.))
-                    .child(icon)
-                    .child(part.name())
-                    .child(div().text_color(rgba(palette.muted, 0.6)).child(counts[index].to_string())),
-            );
+            let (pill, face) = self.card(format!("import-part-{index}").into(), part.name().into(), wanted, 0, now, cx);
+            let icon = self.glyph(if wanted { "check" } else { part.icon() }, 14., rgba(face.text, if wanted { 1. } else { 0.6 }));
+            let words = div().flex().items_center().gap(px(8.)).child(icon).child(part.name()).child(div().text_color(rgba(face.text, if wanted { 0.85 } else { 0.75 })).child(counts[index].to_string()));
+            pills.push(pill.h(px(36.)).px(px(14.)).flex().items_center().text_size(px(13.)).child(backed(words, face.ground)));
         }
         let left_out = (left_out > 0).then(|| note(localize_args("rscode/workbench/onboarding#leftOut", "{0} settings and extensions Wanda has no use for stay behind.", &[&left_out.to_string()]).into(), rgba(palette.muted, 0.6)));
-        div().relative().flex().flex_col().items_center().gap(px(12.)).child(div().flex().flex_wrap().justify_center().gap(px(10.)).children(pills)).children(left_out)
+        div().relative().flex().flex_col().items_center().gap(px(12.)).child(div().flex().flex_wrap().justify_center().gap(px(8.)).children(pills)).children(left_out)
     }
 
     /// The other editor, Wanda, and between them what is on its way.
@@ -444,18 +418,18 @@ impl Onboarding {
             let y = HEIGHT / 2. - 13. + (height + float) * (along * std::f32::consts::PI).sin();
             let shown = (along * 7.).min((1. - along) * 7.).clamp(0., 1.);
             let part = parts[index % parts.len().max(1)];
+            let (ground, color) = if index % 3 == 0 { (palette.hi, palette.ink) } else { (palette.card, palette.text) };
             div()
                 .absolute()
                 .left(px(x))
                 .top(px(y))
                 .size(px(26.))
-                .rounded(px(8.))
-                .bg(rgba(palette.text, 0.16))
+                .bg(rgba(ground, 1.))
                 .opacity(shown)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(self.glyph(part.icon(), 15., rgba(palette.text, 0.95)))
+                .child(self.glyph(part.icon(), 15., rgba(color, 1.)))
         });
         let travellers: Vec<_> = travellers.collect();
         // Wanda takes a breath with everything that arrives.
@@ -472,9 +446,8 @@ impl Onboarding {
             .top(px(HEIGHT / 2. - 1.))
             .w(px(WIDTH - 2. * SIDE - 28.))
             .h(px(2.))
-            .rounded(px(1.))
-            .bg(rgba(palette.text, 0.12))
-            .child(div().h_full().rounded(px(1.)).bg(rgba(palette.text, 0.6)).w(gpui::relative(travelled)));
+            .bg(rgba(palette.card, 1.))
+            .child(div().h_full().bg(rgba(palette.hi, 1.)).w(gpui::relative(travelled)));
         let source = self.import.chosen.map(|index| self.editor_icon(index, SIDE));
         let stage = div()
             .relative()

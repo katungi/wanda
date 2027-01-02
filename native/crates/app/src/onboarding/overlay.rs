@@ -310,9 +310,6 @@ impl Onboarding {
         if !stage.clock.is_running() {
             if active {
                 stage.clock.start();
-                if stage.clock.speed() == 1. {
-                    self.sound.play(super::Cue::Score);
-                }
                 let _ = light.update(cx, |_, window, _| {
                     if let Some(ns_window) = app_kit_window(window) {
                         ns_window.setIgnoresMouseEvents(false);
@@ -330,7 +327,6 @@ impl Onboarding {
         if (overlay.was_active && !active) || moved {
             return self.settle(window, cx);
         }
-        self.sound.tick();
         let (handoff, action) = stage.handoff.get().next(stage.clock.now(), stage.main_frames.get(), &stage.config);
         stage.handoff.set(handoff);
         match action {
