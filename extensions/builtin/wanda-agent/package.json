@@ -119,6 +119,12 @@
 		"configuration": {
 			"title": "Wanda",
 			"properties": {
+				"wanda.checkAgentUpdates": {
+					"type": "boolean",
+					"scope": "application",
+					"default": true,
+					"description": "Ask npm or Homebrew for the latest version of the installed agents, and offer an update when one is behind. An agent that is behind can lack the latest models."
+				},
 				"wanda.customAgents": {
 					"type": "object",
 					"scope": "machine",

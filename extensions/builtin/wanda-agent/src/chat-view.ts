@@ -106,13 +106,14 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 			Chosen: ({ id }) => this.chats.useAgent(id),
 			// Ending a process takes a moment, and the next events do not wait for it.
 			SignedIn: ({ id }) => Effect.sync(() => { this.services.run(this.chats.stopIdle(id).pipe(Effect.andThen(Effect.sync(() => { this.warm(); })))); }),
+			Updated: ({ id }) => Effect.sync(() => { this.services.run(this.chats.settledOf(id).pipe(Effect.andThen(this.chats.stopIdle(id)), Effect.andThen(Effect.sync(() => { this.warm(id); })))); }),
 		});
 	}
 
-	/** Starts the agent before the first message, so its models are listed and the reply comes sooner. */
-	warm() {
+	/** Starts the agent before the first message, so its models are listed and the reply comes sooner. A chat with messages waits for the next one, unless its agent is the `updated` one. */
+	warm(updated?: string) {
 		const { current, cwd } = this.chats;
-		if (this.page.visible && current.empty && current.agentId && cwd && this.chats.trusted()) {
+		if (this.page.visible && current.agentId && (current.empty || current.agentId === updated) && cwd && this.chats.trusted()) {
 			this.services.run(current.ensure.pipe(Effect.catch(({ message }) => Effect.logWarning(`${current.agentId}: ${message}`))));
 		}
 	}
@@ -171,7 +172,7 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 		this.page.post({
 			type: 'state', thread: current.id, title: current.title, running: current.running, waiting: waiting > 0, progress: current.progress, usage: current.usage,
 			queue: current.queue.map(({ text, images }) => text || `${images.length} image`), ...this.shownOptions(),
-			agent: agent && { id: agent.id, name: agent.name, login: !!agent.login },
+			agent: agent && { id: agent.id, name: agent.name, login: !!agent.login, update: setup.updateOf(agent.id) },
 			agents: setup.offered(current.agentId),
 			history, open: !!cwd, trusted: this.chats.trusted(),
 		});
@@ -216,6 +217,7 @@ export class ChatView implements WebviewViewProvider, OpenChatsHost {
 			case 'signInCopy':
 			case 'signInCancel':
 			case 'signInTerminal': return yield* setup.receive(message, current.agentId);
+			case 'update': return yield* current.agentId ? setup.update(current.agentId) : Effect.void;
 			case 'setup': return yield* execute('wanda.onboarding');
 			case 'openFolder': return yield* execute('workbench.action.files.openFolder');
 			case 'trust': return yield* execute('workbench.trust.manage');

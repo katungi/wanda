@@ -144,6 +144,11 @@ export class OpenChats implements ThreadHost {
 		this.host.changed('state');
 	});
 
+	/** Waits for the turns that run with this agent. */
+	settledOf(agentId: string) {
+		return Effect.suspend(() => Effect.forEach([...this.threads.values()].filter(thread => thread.agentId === agentId), thread => thread.settled, { discard: true }));
+	}
+
 	/** Ends the process of an agent unless a chat is using it: one that started signed out would go on saying so. */
 	readonly stopIdle = Effect.fnUntraced({ self: this }, function* (agentId: string) {
 		yield* [...this.threads.values()].some(thread => thread.agentId === agentId && thread.running) ? Effect.void : this.services.connections.stop(agentId);

@@ -1,13 +1,17 @@
 import os from 'node:os';
-import { Cause, Data, Effect, PubSub } from 'effect';
+import { Cause, Data, Effect, Option, PubSub } from 'effect';
 import { Uri, env, window, workspace } from 'vscode';
 import { Agents, listAgents } from './agents.ts';
-import { editor, execute, showError } from './editor.ts';
+import type { Agent } from './agents.ts';
+import { editor, execute, makeRun, showError } from './editor.ts';
 import type { EditorError } from './errors.ts';
 import type { AgentChoice, SignInMessage } from './messages.ts';
+import { output } from './processes.ts';
 import type { AgentSettings } from './settings.ts';
 import { canSignIn, makeSignIn } from './signin.ts';
 import type { SignInState } from './signin.ts';
+import { findSource, isNewer, makeLatest, versionIn } from './updates.ts';
+import type { Update } from './updates.ts';
 
 /** What the setup of the agents tells the chats. */
 export type AgentEvent = Data.TaggedEnum<{
@@ -18,8 +22,10 @@ export type AgentEvent = Data.TaggedEnum<{
 	Chosen: { readonly id: string };
 	/** Comes before the page hears of it: a message sent again then needs a process that started signed in. */
 	SignedIn: { readonly id: string };
+	/** Another version of it is installed now, so a process that runs is still the old one. */
+	Updated: { readonly id: string };
 }>;
-const { AgentsChanged, SignInChanged, Chosen, SignedIn, $match } = Data.taggedEnum<AgentEvent>();
+const { AgentsChanged, SignInChanged, Chosen, SignedIn, Updated, $match } = Data.taggedEnum<AgentEvent>();
 export const matchAgentEvent = $match;
 
 const list = () => listAgents(workspace.getConfiguration('wanda').get('customAgents'));
@@ -39,6 +45,7 @@ type SignInEnd = SignInState | { readonly phase: 'failed'; readonly error: strin
 /** Which agents there are, which the user wants, and how each is made ready. For the chat, the setup page and the editor's own onboarding. */
 export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettings) {
 	const agents = yield* Agents;
+	const scope = yield* Effect.scope, run = yield* makeRun;
 	const events = yield* PubSub.unbounded<AgentEvent>();
 	const tell = (event: AgentEvent) => { PubSub.publishUnsafe(events, event); };
 
@@ -48,11 +55,48 @@ export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettin
 		return list().filter(({ id }) => id === current || !hidden.includes(id)).map(({ id, name }) => ({ id, name, installed: detected.find(info => info.id === id)?.installed ?? true }));
 	};
 
-	/** Looks which agents are installed and signed in. */
+	const latest = makeLatest();
+	/** The version of each installed agent at the last look, and the newer one there is. */
+	const versions = new Map<string, { readonly version: string; readonly update: Update | undefined }>();
+	const lookAtVersion = Effect.fnUntraced(function* (wanted: Agent) {
+		const found = Option.getOrUndefined(yield* Effect.option(agents.locate(wanted)));
+		const source = found && (yield* findSource(wanted, found.command));
+		const version = source && versionIn((yield* output(found.command, ['--version'], found.env)).text);
+		if (!version) {
+			return;
+		}
+		const to = yield* latest(source), before = versions.get(wanted.id);
+		versions.set(wanted.id, { version, update: to && isNewer(to, version) ? { from: version, to, command: source.command } : undefined });
+		if (before && before.version !== version) {
+			tell(Updated({ id: wanted.id }));
+		}
+	});
+	const lookForUpdates = Effect.fnUntraced(function* (wanted: ReadonlyArray<Agent>) {
+		if (workspace.getConfiguration('wanda').get('checkAgentUpdates') === false) {
+			versions.clear();
+		} else {
+			yield* Effect.forEach(wanted, lookAtVersion, { concurrency: 'unbounded', discard: true });
+		}
+		tell(AgentsChanged());
+	});
+	// An update runs elsewhere, so look again when it can be over. Only at the agents that have one.
+	const lookAgain = () => {
+		const behind = list().filter(({ id }) => versions.get(id)?.update);
+		if (behind.length) {
+			run(lookForUpdates(behind));
+		}
+	};
+	yield* Effect.acquireRelease(
+		Effect.sync(() => [window.onDidChangeWindowState(({ focused }) => { if (focused) { lookAgain(); } }), window.onDidEndTerminalShellExecution(lookAgain), window.onDidCloseTerminal(lookAgain)]),
+		listeners => Effect.sync(() => { for (const listener of listeners) { listener.dispose(); } }));
+
+	/** Looks which agents are installed and signed in. Nobody waits for the network, so their updates follow by themselves. */
 	const refresh = Effect.gen(function* () {
 		const detected = yield* agents.detect(list());
 		yield* settings.saveDetected(detected);
 		tell(AgentsChanged());
+		const { hidden } = settings;
+		yield* lookForUpdates(list().filter(({ id, updates }) => updates && !hidden.includes(id) && detected.some(info => info.id === id && info.installed))).pipe(Effect.forkIn(scope));
 		return detected;
 	});
 
@@ -102,9 +146,13 @@ export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettin
 			yield* execute('wanda.chat.focus');
 			yield* signInTo(id);
 		} else {
-			yield* runInTerminal(login ? wanted?.login : wanted?.install);
+			yield* runInTerminal(login ? wanted?.login : settings.detected.find(info => info.id === id)?.install ?? wanted?.install);
 		}
 	});
+
+	const updateOf = (id: string) => versions.get(id)?.update;
+	/** Updates an agent with its own command, where the user can follow it. */
+	const update = (id: string) => runInTerminal(updateOf(id)?.command);
 
 	const withLink = (use: (link: string) => Effect.Effect<unknown, EditorError>) => Effect.suspend(() => (signIn.link ? use(signIn.link) : Effect.void));
 
@@ -130,7 +178,7 @@ export const makeAgentSetup = Effect.fnUntraced(function* (settings: AgentSettin
 	});
 
 	return {
-		settings, agent, offered, refresh, prefer, choose, signInTo, setUp, receive,
+		settings, agent, offered, refresh, prefer, choose, signInTo, setUp, updateOf, update, receive,
 		get signInState() { return signIn.state; },
 		cancelSignIn: signIn.cancel,
 		/** What happens from a subscription on. */

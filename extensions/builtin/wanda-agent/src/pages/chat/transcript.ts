@@ -153,10 +153,12 @@ function errorCard({ text, reason }: Extract<Item, { k: 'error' }>) {
 	const name = agent?.name ?? 'The agent';
 	const [first, ...rest] = text.split('\n');
 	const title = { auth: `${name} needs you to sign in`, missing: `${name} is not ready`, other: `${name} ran into a problem` }[reason];
+	const aboutModel = /\bmodel\b/i.test(text);
 	return h('div.card.error', null, h('div.error-title', null, title), h('div.error-text', null, first), rest.length > 0 && h('pre.output', null, rest.join('\n')),
 		h('div.actions', null,
 			reason === 'auth' && agent?.login && h('button.primary', { onclick: () => { post('login'); } }, 'Sign In'),
 			reason === 'missing' && h('button.primary', { onclick: () => { post('setup'); } }, 'Set Up Agents'),
+			reason === 'other' && aboutModel && agent?.update && h('button.primary', { title: agent.update.command, onclick: () => { post('update'); } }, `Update ${name}`),
 			h('button.secondary', { onclick: retry }, 'Try Again'),
-			(reason === 'auth' || /\bmodel\b/i.test(text)) && h('button.secondary', { onclick: showModels }, 'Choose Another Model')));
+			(reason === 'auth' || aboutModel) && h('button.secondary', { onclick: showModels }, 'Choose Another Model')));
 }
