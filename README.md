@@ -70,17 +70,15 @@ There are no downloads yet, so you build Wanda from source. So far it has been b
 You need stable Rust, [cargo-gc](https://cargo-gc.leostera.dev) 0.2.0, [Bun](https://bun.sh) 1.4.5, Node.js 24 and [Zig](https://ziglang.org) 0.17. From the root of this repository:
 
 ```sh
-git clone --branch 1.151.0 --depth 1 https://github.com/microsoft/vscode upstream
-(cd upstream && npx -y pnpm@12.26.0 install && npx -y pnpm@12.26.0 run compile)
-cargo install cargo-gc --version 0.2.0 --locked
-bun port/tools/build/build-exthost
-(cd native && cargo gc build --release -p app)
-native/target/release/wanda
+./dev setup   # once: gets and compiles VS Code's source, and installs cargo-gc
+./dev         # builds what changed and runs Wanda
 ```
 
-`port/tools/macos/package-app` makes `Wanda.app`. Without a Developer ID certificate the app is signed for your own computer only, and macOS warns anyone else who opens it.
+`./dev` makes a debug build, which is quick to rebuild but slower to use; `./dev release` makes the fast one. Both keep their settings in `~/.wanda-dev`, apart from an installed Wanda. `./dev fresh` starts as on the first launch, and `./dev help` lists the rest.
 
-The chat, onboarding and agent code is in [extensions/builtin/wanda-agent](extensions/builtin/wanda-agent), which `build-exthost` bundles into its `dist` folder. After a change, run `bun run build` there (or keep `bun run watch` open) and restart Wanda. `bun run lint` checks the code and its types, and `bun run test` runs its tests; both need Node.js. [ARCHITECTURE.md](ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) come from RSCode and describe the rest of the editor.
+`./dev app` makes `native/target/Wanda.app`. Without a Developer ID certificate the app is signed for your own computer only, and macOS warns anyone else who opens it.
+
+The chat, onboarding and agent code is in [extensions/builtin/wanda-agent](extensions/builtin/wanda-agent), which `build-exthost` bundles into its `dist` folder. After a change, run `./dev` again, or keep `./dev watch` open and restart Wanda with `./dev start`. `bun run lint` checks the code and its types, and `bun run test` runs its tests; both need Node.js. [ARCHITECTURE.md](ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) come from RSCode and describe the rest of the editor.
 
 ## Status
 

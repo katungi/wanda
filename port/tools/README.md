@@ -6,6 +6,7 @@ Run commands from the checkout root. Open a script for its arguments and environ
 
 | Task | Tools |
 | --- | --- |
+| Build and run the app | [`./dev`](../../dev), `./dev help` for its commands |
 | Prepare the build | [Extension host](build/build-exthost), [built-in extensions](build/fetch-builtin-extensions), [Ghostty Zig packages](build/fetch-ghostty-zig-packages) |
 | Build for another OS | [Linux container](build/linux-build), [run directly on the Studio](linux/run), [Windows cross-build](build/windows-build) |
 | Manage the Studio | [Run a command](infra/studio), [clean mirrors](infra/studio-clean), [create a VM](infra/gui-vm), [allocate a desktop](infra/gui-lane), [limit concurrent builds](infra/build-slot) |

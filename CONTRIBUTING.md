@@ -23,6 +23,8 @@ bun port/tools/build/build-exthost
 native/target/release/wanda
 ```
 
+[`./dev`](dev) runs these steps for you: `./dev setup` once, then `./dev` to build what changed and run it. `./dev help` lists its commands.
+
 `port/tools/macos/package-app` (macOS) and `port/tools/linux/package-linux` make the release app; their headers list the options. Run `port/tools/build/build-exthost` again after a change to `port/patches/` or `port/product.json`.
 
 ### Recover from a Ghostty package hash mismatch on macOS
