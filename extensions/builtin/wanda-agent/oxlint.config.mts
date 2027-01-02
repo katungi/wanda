@@ -27,6 +27,8 @@ export default defineConfig({
 			files: ['media/*.js'],
 			globals: { acquireVsCodeApi: 'readonly' },
 			rules: {
+				// It is how the type of an event's target is told.
+				'@nkzw/no-instanceof': 'off',
 				// A page's script is one function, so that its helpers do not become globals of the page.
 				'unicorn/consistent-function-scoping': 'off',
 			},

@@ -2,6 +2,7 @@
 import { expect, it } from '@effect/vitest';
 import { Effect, Fiber } from 'effect';
 import { providerErrorIn, stepOf } from '../src/dialects.ts';
+import { pickersOf } from '../src/pickers.ts';
 import type { ToolCall } from '../src/protocol.ts';
 import { Transcript } from '../src/transcript.ts';
 
@@ -19,6 +20,10 @@ it('a command reads as the user would type it', () => {
 	expect([
 		commandOf({ command: `/bin/zsh -lc 'echo '\\''hi'\\'''` }), commandOf({ command: String.raw`bash -c "echo \"hi\""` }), commandOf({ cmd: ['bash', '-lc', 'npm test'] }), commandOf({ command: ['git', 'status'] }), commandOf({ command: 'ls' }), commandOf('ls'),
 	]).toEqual([`echo 'hi'`, 'echo "hi"', 'npm test', 'git status', 'ls', undefined]);
+});
+
+it('a choice without a name goes by its value', () => {
+	expect(pickersOf({ configOptions: [{ type: 'select', id: 'model', category: 'model', options: [{ value: 'large' }, { value: 'small', name: 'Small' }] }] }, [])[0]?.values.map(({ name }) => name)).toEqual(['large', 'Small']);
 });
 
 it('a step takes over what is new and keeps the rest', () => {

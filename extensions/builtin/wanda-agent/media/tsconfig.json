@@ -1,0 +1,10 @@
+{
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		"lib": ["ES2024", "ESNext.Iterator", "DOM", "DOM.Iterable"],
+		"checkJs": true,
+		// What the pages hear, send and draw has types; a small helper need not name its own.
+		"noImplicitAny": false
+	},
+	"include": ["chat.js", "onboarding.js"]
+}

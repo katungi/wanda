@@ -432,7 +432,7 @@ it.live('a choice that the agent refuses is taken back on the page', () => Effec
 }));
 
 it('modes that earlier versions kept for all folders do not carry over', () => {
-	const mode = { id: 'mode', category: 'mode', values: [{ value: 'default' }, { value: 'acceptEdits' }, { value: 'full-access' }, { value: 'auto', description: 'Automatically approve tool calls' }] };
+	const mode = { id: 'mode', category: 'mode', values: [{ value: 'default', name: 'Default' }, { value: 'acceptEdits', name: 'Accept Edits' }, { value: 'full-access', name: 'Full Access' }, { value: 'auto', name: 'Auto', description: 'Automatically approve tool calls' }] };
 	expect(carried({ user: { mode: 'acceptEdits' }, folder: {} }, [mode])).toEqual([]);
 	expect(carried({ user: {}, folder: { mode: 'acceptEdits' } }, [mode])).toEqual([['mode', 'acceptEdits']]);
 	for (const value of ['full-access', 'auto', 'gone']) {

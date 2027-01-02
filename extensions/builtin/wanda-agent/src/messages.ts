@@ -84,7 +84,7 @@ export type ToChatPage =
 	| { readonly type: 'activeFile'; readonly file: FileName | undefined }
 	| { readonly type: 'files'; readonly query: string; readonly files: ReadonlyArray<FileName & { readonly path: string }> }
 	| { readonly type: 'signIn'; readonly signIn: SignInState }
-	| { readonly type: 'items'; readonly thread: string; readonly items: ReadonlyArray<readonly [number, Item | undefined]> }
+	| { readonly type: 'items'; readonly thread: string; readonly items: ReadonlyArray<readonly [number, Item]> }
 	| { readonly type: 'commands'; readonly commands: Thread['commands'] }
 	| { readonly type: 'changes'; readonly changes: ReadonlyArray<ChangedFile> }
 	| { readonly type: 'thread'; readonly id: string; readonly items: ReadonlyArray<Item>; readonly changes: ReadonlyArray<ChangedFile>; readonly commands: Thread['commands'] }

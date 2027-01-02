@@ -12,7 +12,7 @@ const decodeText = Schema.decodeUnknownOption(Schema.String);
 const decodeTexts = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 const decodeChoices = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.UndefinedOr(Schema.String)));
 const decodeOptions = Schema.decodeUnknownOption(Schema.Struct({
-	options: Schema.Array(Schema.Struct({ id: Schema.String, name: text, category: text, value: text, values: Schema.Array(Schema.Struct({ value: Schema.String, name: text, description: text, group: text })) })),
+	options: Schema.Array(Schema.Struct({ id: Schema.String, name: text, category: text, value: text, values: Schema.Array(Schema.Struct({ value: Schema.String, name: Schema.String, description: text, group: text })) })),
 }));
 
 const remember = (state: Memento, key: string, value: unknown) => editor(() => state.update(key, value));

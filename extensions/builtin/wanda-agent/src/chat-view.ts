@@ -115,7 +115,10 @@ export class ChatView implements WebviewViewProvider, ThreadHost, AgentSetupHost
 
 	private flush() {
 		const { current, dirty } = this;
-		const items = [...dirty].filter(key => typeof key === 'number').toSorted((a, b) => a - b).map(index => [index, current.items[index]] as const);
+		const items = [...dirty].filter(key => typeof key === 'number').toSorted((a, b) => a - b).flatMap(index => {
+			const item = current.items[index];
+			return item ? [[index, item] as const] : [];
+		});
 		if (items.length) {
 			this.post({ type: 'items', thread: current.id, items });
 		}

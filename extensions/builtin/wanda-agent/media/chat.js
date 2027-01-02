@@ -1,8 +1,16 @@
 'use strict';
+/**
+ * @import { Item, ToolItem } from '../src/items.ts'
+ * @import { ChatMessage, ToChatPage } from '../src/messages.ts'
+ * @import { Picker } from '../src/pickers.ts'
+ * @import { SignInState } from '../src/signin.ts'
+ * @import { Attached, H, Post, State } from './page.d.ts'
+ */
 (() => {
 	const { marked, DOMPurify, hljs } = globalThis.vendor;
 	const vscode = acquireVsCodeApi();
-	const post = (type, rest) => vscode.postMessage({ type, ...rest });
+	/** @type {Post<ChatMessage>} */
+	const post = (type, ...[rest]) => vscode.postMessage({ type, ...rest });
 	const media = document.body.dataset.media;
 	const isMac = /Mac/.test(navigator.platform);
 
@@ -21,16 +29,17 @@
 		svg.setAttribute('aria-hidden', 'true');
 		const path = document.createElementNS(svg.namespaceURI, name === 'stop' ? 'rect' : 'path');
 		if (name === 'stop') {
-			Object.entries({ x: 4.5, y: 4.5, width: 7, height: 7, rx: 1.5, fill: 'currentColor' }).forEach(([key, value]) => path.setAttribute(key, value));
+			Object.entries({ x: 4.5, y: 4.5, width: 7, height: 7, rx: 1.5, fill: 'currentColor' }).forEach(([key, value]) => path.setAttribute(key, String(value)));
 		} else {
 			path.setAttribute('d', paths[name]);
 		}
 		svg.append(path);
 		return svg;
 	}
-	/** h('div.a.b', { onclick, title }, ...children) */
-	function h(selector, props, ...children) {
+	/** @type {H} */
+	const h = (selector, props, ...children) => {
 		const [tag, ...classes] = selector.split('.');
+		/** @type {any} Its properties are set by name. */
 		const element = document.createElement(tag || 'div');
 		if (classes.length) { element.className = classes.join(' '); }
 		for (const [key, value] of Object.entries(props ?? {})) {
@@ -40,7 +49,7 @@
 		if (tag === 'button') { element.type = 'button'; }
 		element.append(...children.flat().filter(child => child !== undefined && child !== null && child !== false));
 		return element;
-	}
+	};
 	const agentIcon = id => {
 		const custom = !id || id.startsWith('custom:');
 		return custom ? icon('spark') : h('span.agent-icon', { style: `--icon: url("${media}/agents/${id}.svg")` });
@@ -67,27 +76,42 @@
 		});
 	}
 	document.addEventListener('click', event => {
-		const link = event.target.closest('a[href]'), copy = event.target.closest('.copy');
+		const { target } = event;
+		if (!(target instanceof Element)) { return; }
+		const link = target.closest('a[href]'), copy = target.closest('.copy');
 		if (link) {
 			event.preventDefault();
-			post('open', { href: decodeURI(link.getAttribute('href')) });
+			post('open', { href: decodeURI(link.getAttribute('href') ?? '') });
 		} else if (copy) {
-			post('copy', { text: copy.closest('.code').querySelector('pre').textContent });
+			post('copy', { text: copy.closest('.code')?.querySelector('pre')?.textContent ?? '' });
 			copy.replaceChildren(icon('check'));
 			setTimeout(() => copy.replaceChildren(icon('copy')), 1200);
-		} else if (event.target.matches?.('code.path')) {
-			post('open', { href: event.target.textContent });
+		} else if (target.matches('code.path')) {
+			post('open', { href: target.textContent ?? '' });
 		}
 	});
 
 	// State
 
 	const saved = vscode.getState() ?? {};
-	let state = { agents: [], history: [], options: [], queue: [], open: true, trusted: true };
-	let thread, items = [], changes = [], commands = [], activeFile;
+	/** @type {State} */
+	let state = { running: false, waiting: false, progress: '', usage: undefined, queue: [], options: [], agent: undefined, agents: [], history: [], open: true, trusted: true };
+	/** @type {string | undefined} */
+	let thread;
+	/** @type {Array<Item>} */
+	let items = [];
+	/** @type {Extract<ToChatPage, { type: 'changes' }>['changes']} */
+	let changes = [];
+	/** @type {Extract<ToChatPage, { type: 'commands' }>['commands']} */
+	let commands = [];
+	/** @type {Extract<ToChatPage, { type: 'activeFile' }>['file']} */
+	let activeFile;
 	/** Unsent text by chat; one that was never sent keeps the key "new". */
 	const drafts = saved.drafts ?? {};
-	let files = [], images = [];
+	/** @type {Array<Attached>} */
+	let files = [];
+	/** @type {Array<{ mimeType: string, data: string }>} */
+	let images = [];
 	const expanded = new Set();
 	const toggle = key => { if (!expanded.delete(key)) { expanded.add(key); } };
 
@@ -103,12 +127,12 @@
 	const modeButton = h('button.pill.mode', { onclick: () => toggleMenu('mode', modeButton, modeMenu) });
 	const modelButton = h('button.ghost.model', { onclick: () => toggleMenu('model', modelButton, modelMenu) });
 	const usage = h('span.usage');
-	const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { void addImages([...picker.files]); picker.value = ''; } });
+	const picker = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => { void addImages([...picker.files ?? []]); picker.value = ''; } });
 	const imageButton = h('button.ghost.square', { title: 'Attach Image', onclick: () => picker.click() }, icon('image'));
 	const sendButton = h('button.send', { onclick: () => state.running && !hasDraft() ? post('stop') : submit() });
 	const composer = h('div.composer', null, chips, input, h('div.tools', null, modeButton, modelButton, h('span.grow'), usage, imageButton, picker, sendButton));
 	const foot = h('div.foot', null, jump, signInCard, changesBar, queueBar, composer);
-	const app = document.getElementById('app');
+	const app = document.getElementById('app') ?? document.body;
 	app.append(scroller, foot, empty);
 
 	// Scrolling follows the reply until the user scrolls away
@@ -126,7 +150,10 @@
 
 	// Messages. Each item keeps its element, so streaming redraws only what changed.
 
-	/** Runs of reading and searching fold into one row. */
+	/**
+	 * Runs of reading and searching fold into one row.
+	 * @param {Item | undefined} item
+	 */
 	const explores = item => item?.k === 'tool' && !item.ask && !item.rejected && ['read', 'search', 'fetch'].includes(item.kind);
 	const views = new Map();
 
@@ -136,7 +163,7 @@
 		let turn;
 		for (let i = 0; i < items.length; i++) {
 			const item = items[i];
-			if (item.k === 'user') {
+			if (item?.k === 'user') {
 				turn = { key: `turn${i}`, turn: true, rows: [] };
 				rows.push(turn);
 			}
@@ -176,7 +203,8 @@
 					} else if (row.group) {
 						drawGroup(view.element, row);
 					} else {
-						drawItem(view, items[row.index], row);
+						const item = items[row.index];
+						if (item) { drawItem(view, item, row); }
 					}
 				}
 				if (parent.children[at] !== view.element) { parent.insertBefore(view.element, parent.children[at] ?? null); }
@@ -191,7 +219,7 @@
 	const seconds = item => Math.max(1, Math.round(((item.end ?? Date.now()) - item.start) / 1000));
 
 	/** A quiet one-line row that opens to show `body()`. */
-	function disclosure(key, label, body, { busy } = {}) {
+	function disclosure(key, label, body, { busy = false } = {}) {
 		const open = expanded.has(key);
 		const head = h('button.line', { ariaExpanded: String(open), onclick: () => { toggle(key); wrap.replaceWith(disclosure(key, label, body, { busy })); } }, h(busy ? 'span.shimmer' : 'span', null, ...(Array.isArray(label) ? label.map(part => typeof part === 'string' ? part : part.cloneNode(true)) : [label])), icon('right'));
 		const wrap = h(open ? 'div.disclosure.open' : 'div.disclosure', null, head, open && body());
@@ -213,12 +241,19 @@
 		element.replaceChildren(disclosure(key, label, () => h('div.steps', null, tools.map(tool => disclosure(`tool${tool.id}`, toolTitle(tool), () => toolBody(tool)))), { busy }));
 	}
 
+	/** @param {ToolItem} */
 	function toolTitle(item) {
 		const fallback = { read: 'Read file', search: 'Search', fetch: 'Fetch page', execute: 'Run command', edit: 'Edit file', delete: 'Delete file', think: 'Think' };
 		return item.title || fallback[item.kind] || 'Use tool';
 	}
+	/** @param {ToolItem} */
 	const toolBody = item => h('pre.output', null, item.output || (item.status === 'completed' ? 'No output' : 'Waiting for output'));
 
+	/**
+	 * @param {{ element: HTMLElement, body?: HTMLElement }} view
+	 * @param {Item} item
+	 * @param {{ key: string }} row
+	 */
 	function drawItem(view, item, { key }) {
 		const { element } = view;
 		if (item.k === 'user') {
@@ -246,6 +281,10 @@
 		}
 	}
 
+	/**
+	 * @param {HTMLElement} element
+	 * @param {Extract<Item, { k: 'error' }>} item
+	 */
 	function drawError(element, item) {
 		const agent = state.agent?.name ?? 'The agent';
 		const [first, ...rest] = item.text.split('\n');
@@ -262,44 +301,57 @@
 		if (last && !state.running) { post('send', { message: { text: last.text, files: last.files ?? [], images: last.images ?? [] } }); }
 	}
 
-	/** The sign-in to an agent, which its own command does: src/signin.ts. */
+	/**
+	 * The sign-in to an agent, which its own command does: src/signin.ts.
+	 * @param {SignInState} signIn
+	 */
 	function drawSignIn({ phase, agent, account, error }) {
 		signInCard.hidden = !agent;
 		if (!agent) { return; }
-		const action = (label, type, rest) => h('button.secondary', { onclick: () => post(type, rest) }, label);
+		const action = (label, onclick) => h('button.secondary', { onclick }, label);
 		const show = (title, text, ...more) => signInCard.replaceChildren(h('div.error-title', null, title), h('div.error-text', null, text), ...more);
 		const [, ...ways] = agent.ways; // The first is the usual one.
 		const others = ways.length ? h('div.sign-in-other', null, h('span.dim', null, agent.others), ways.map(({ id, name }) => h('button.link', { onclick: () => post('signIn', { method: id, instead: true }) }, name))) : '';
 		if (phase === 'starting' || phase === 'checking') {
-			show(`Sign In to ${agent.name}`, phase === 'starting' ? 'Opening your browser…' : 'Checking your sign-in…', h('div.actions', null, action('Cancel', 'signInCancel')));
+			show(`Sign In to ${agent.name}`, phase === 'starting' ? 'Opening your browser…' : 'Checking your sign-in…', h('div.actions', null, action('Cancel', () => post('signInCancel'))));
 		} else if (phase === 'waiting') {
 			const code = h('input.code-input', { type: 'text', placeholder: 'Paste the code here', autocomplete: 'off', spellcheck: false, 'aria-label': 'Sign-in code' });
 			const submit = () => { if (code.value.trim()) { post('signInCode', { code: code.value }); code.value = ''; } };
 			code.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit(); } });
 			show('Finish in Your Browser', `${agent.name} keeps the sign-in. Wanda never sees your password.`,
-				h('div.actions', null, action('Open Link Again', 'signInOpen'), action('Copy Link', 'signInCopy'), action('Cancel', 'signInCancel')),
+				h('div.actions', null, action('Open Link Again', () => post('signInOpen')), action('Copy Link', () => post('signInCopy')), action('Cancel', () => post('signInCancel'))),
 				h('div.sign-in-code', null, h(error ? 'div.bad' : 'div.dim', null, error ?? 'Only if the browser shows you a code:'), h('div.code-row', null, code, h('button.secondary', { onclick: submit }, 'Continue'))),
 				others);
 		} else if (phase === 'done') {
-			const failed = items.at(-1)?.reason === 'auth';
+			const last = items.at(-1), failed = last?.k === 'error' && last.reason === 'auth';
 			show(`Signed In to ${agent.name}`, account ? `Your ${account} plan is ready to use.` : 'Your account is ready to use.', h('div.actions', null,
-				failed && h('button.primary', { onclick: () => { post('signInCancel'); retry(); } }, 'Send Message Again'), action(failed ? 'Close' : 'Done', 'signInCancel')));
+				failed && h('button.primary', { onclick: () => { post('signInCancel'); retry(); } }, 'Send Message Again'), action(failed ? 'Close' : 'Done', () => post('signInCancel'))));
 		} else if (phase === 'failed') {
-			show('Sign-In Did Not Finish', error ?? '', h('div.actions', null, h('button.primary', { onclick: () => post('signIn') }, 'Try Again'), agent.terminal && action('Use Terminal Instead', 'signInTerminal'), action('Close', 'signInCancel')),
+			show('Sign-In Did Not Finish', error ?? '', h('div.actions', null, h('button.primary', { onclick: () => post('signIn') }, 'Try Again'), agent.terminal && action('Use Terminal Instead', () => post('signInTerminal')), action('Close', () => post('signInCancel'))),
 				others);
 		}
 	}
 
+	/** @param {ToolItem['diffs'][number]} diff */
 	function diffView(diff) {
 		return h('div.diff', null, h('div.diff-lines', null, diff.lines.map(line => line.t === '@' ? h('div.gap') : h(`div.${{ '+': 'add', '-': 'del', ' ': 'same' }[line.t]}`, null, line.s || ' '))));
 	}
 
-	function permission(item) {
+	/**
+	 * @param {ToolItem} item
+	 * @param {NonNullable<ToolItem['ask']>} ask
+	 */
+	function permission(item, ask) {
 		const rank = { allow_once: 0, allow_always: 1, reject_once: 2, reject_always: 3 };
-		const options = [...item.ask].sort((a, b) => rank[a.kind] - rank[b.kind]);
+		const options = [...ask].sort((a, b) => rank[a.kind] - rank[b.kind]);
 		return h('div.ask', null, options.map((option, i) => h(i === 0 && option.kind.startsWith('allow') ? 'button.primary' : 'button.secondary', { onclick: () => post('answer', { id: item.id, option: option.id }) }, option.name)));
 	}
 
+	/**
+	 * @param {HTMLElement} element
+	 * @param {ToolItem} item
+	 * @param {string} key
+	 */
 	function drawTool(element, item, key) {
 		const busy = (item.status === 'pending' || item.status === 'in_progress') && !item.ask;
 		const outcome = item.rejected ? h('span.dim', null, 'Declined') : item.status === 'cancelled' ? h('span.dim', null, 'Stopped') : item.status === 'failed' ? h('span.bad', null, 'Failed') : undefined;
@@ -311,7 +363,7 @@
 					h('div.card-head.clickable', { onclick: () => { toggle(name); drawTool(element, item, key); } }, icon('file'),
 						h('button.name', { title: diff.path, onclick: event => { event.stopPropagation(); post('review', { path: diff.path }); } }, baseName(diff.path)),
 						h('span.counts', null, diff.add ? h('span.good', null, `+${diff.add}`) : undefined, diff.del ? h('span.bad', null, `−${diff.del}`) : undefined), h('span.grow'), outcome, icon(open ? 'down' : 'right')),
-					open && diffView(diff), i === item.diffs.length - 1 && item.ask && permission(item));
+					open && diffView(diff), i === item.diffs.length - 1 && item.ask && permission(item, item.ask));
 				return card;
 			}));
 			return;
@@ -322,11 +374,11 @@
 				h('div.card-head.clickable', { onclick: () => { toggle(key); drawTool(element, item, key); } }, icon('terminal'),
 					h(busy ? 'span.command-text.shimmer' : 'span.command-text', { title: item.command ?? item.title }, item.command ?? toolTitle(item)), outcome, icon(open ? 'down' : 'right')),
 				item.ask && item.about && h('div.about', null, item.about),
-				open && item.output && item.output !== item.about ? h('pre.output', null, item.output) : undefined, item.ask && permission(item)));
+				open && item.output && item.output !== item.about ? h('pre.output', null, item.output) : undefined, item.ask && permission(item, item.ask)));
 			return;
 		}
 		const label = item.steps ? `${toolTitle(item)} · ${plural(item.steps, 'step')}${busy && item.step ? ` · ${item.step}` : ''}` : toolTitle(item);
-		element.replaceChildren(disclosure(key, [label, ...(outcome ? [' ', outcome] : [])], () => toolBody(item), { busy }), ...(item.ask ? [h('div.card', null, item.output && h('pre.output', null, item.output), permission(item))] : []));
+		element.replaceChildren(disclosure(key, [label, ...(outcome ? [' ', outcome] : [])], () => toolBody(item), { busy }), ...(item.ask ? [h('div.card', null, item.output && h('pre.output', null, item.output), permission(item, item.ask))] : []));
 	}
 
 	// Bars above the composer
@@ -364,26 +416,33 @@
 		input.style.height = 'auto';
 		input.style.height = `${Math.min(input.scrollHeight, Math.max(120, innerHeight * 0.4))}px`;
 	}
+	/** @param {Attached} added */
+	function attach(added) {
+		files = [...files.filter(file => file.uri !== added.uri || file.range !== added.range), added];
+		drawComposer();
+	}
 	const chipName = file => file.range ? `${file.name}:${file.range}` : file.name;
 
 	function drawComposer() {
 		const agent = state.agent;
 		const model = state.options.find(option => option.category === 'model');
 		const modelName = model?.values.find(value => value.value === model.value)?.name;
-		const mode = state.mode?.values.find(value => value.value === state.mode.value);
+		const mode = state.mode?.values.find(value => value.value === state.mode?.value);
 		modeButton.hidden = !mode;
 		if (mode) { modeButton.replaceChildren(h('span', null, mode.name), icon('down')); modeButton.title = `${mode.description ?? mode.name} (Shift+Tab)`; }
 		modelButton.replaceChildren(agentIcon(agent?.id), h('span', null, modelName ? modelName.replace(/ \(recommended\)$/i, '') : agent?.name ?? 'Choose an Agent'), icon('down'));
 		modelButton.title = agent ? `${agent.name}${modelName ? `, ${modelName}` : ''}` : 'Choose an agent';
-		const share = state.usage ? Math.min(1, state.usage.used / state.usage.size) : 0;
+		const context = state.usage, used = context?.used ?? 0;
+		const share = context ? Math.min(1, used / context.size) : 0;
 		usage.hidden = !share;
 		usage.style.setProperty('--share', `${Math.max(2, share * 100)}%`);
-		if (share) { usage.title = `${Math.round(share * 100)}% of the context used (${Math.round(state.usage.used / 1000)}K of ${Math.round(state.usage.size / 1000)}K)`; }
+		if (context && share) { usage.title = `${Math.round(share * 100)}% of the context used (${Math.round(used / 1000)}K of ${Math.round(context.size / 1000)}K)`; }
+		const open = activeFile;
 		chips.replaceChildren(...[
 			...images.map((image, i) => h('span.chip.image', null, h('img', { src: `data:${image.mimeType};base64,${image.data}`, alt: 'Attached image' }), h('button', { title: 'Remove', onclick: () => { images.splice(i, 1); drawComposer(); } }, icon('x')))),
 			...files.map((file, i) => h('span.chip', null, icon('file'), chipName(file), h('button', { title: 'Remove', onclick: () => { files.splice(i, 1); drawComposer(); } }, icon('x')))),
-			activeFile && !files.some(file => file.uri === activeFile.uri) && h('button.chip.suggested', { title: 'Add the open file', onclick: () => { files.push(activeFile); drawComposer(); input.focus(); } }, icon('plus'), activeFile.name),
-		].filter(Boolean));
+			open && !files.some(file => file.uri === open.uri) && h('button.chip.suggested', { title: 'Add the open file', onclick: () => { files.push(open); drawComposer(); input.focus(); } }, icon('plus'), open.name),
+		].filter(chip => !!chip));
 		chips.hidden = !chips.children.length;
 		const stopping = state.running && !hasDraft();
 		sendButton.replaceChildren(icon(stopping ? 'stop' : 'up'));
@@ -418,12 +477,12 @@
 		input.focus();
 	}
 	input.addEventListener('paste', event => {
-		const pasted = [...event.clipboardData.files];
+		const pasted = [...event.clipboardData?.files ?? []];
 		if (pasted.length) { event.preventDefault(); void addImages(pasted); }
 	});
 	composer.addEventListener('dragover', event => event.preventDefault());
-	composer.addEventListener('drop', event => { if (event.dataTransfer.files.length) { event.preventDefault(); void addImages([...event.dataTransfer.files]); } });
-	composer.addEventListener('mousedown', event => { if (event.target === composer || event.target.classList.contains('tools')) { event.preventDefault(); input.focus(); } });
+	composer.addEventListener('drop', event => { const dropped = [...event.dataTransfer?.files ?? []]; if (dropped.length) { event.preventDefault(); void addImages(dropped); } });
+	composer.addEventListener('mousedown', event => { if (event.target === composer || (event.target instanceof Element && event.target.classList.contains('tools'))) { event.preventDefault(); input.focus(); } });
 	input.addEventListener('input', () => { remember(); grow(); drawComposer(); suggest(); });
 	input.addEventListener('keydown', event => {
 		if (event.isComposing || event.keyCode === 229) { return; }
@@ -432,10 +491,8 @@
 		if (event.key === 'Tab' && event.shiftKey && state.mode) {
 			event.preventDefault();
 			const values = state.mode.values;
-			const next = values[(values.findIndex(value => value.value === state.mode.value) + 1) % values.length];
-			state.mode.value = next.value;
-			post('configure', { id: state.mode.id, value: next.value });
-			drawComposer();
+			const next = values[(values.findIndex(value => value.value === state.mode?.value) + 1) % values.length];
+			if (next) { choose(state.mode, next.value); }
 		}
 	});
 	addEventListener('keydown', event => {
@@ -443,8 +500,8 @@
 			if (menu) { closeMenu(); input.focus(); } else if (state.running) { post('stop'); }
 		}
 		if ((isMac ? event.metaKey : event.ctrlKey) && event.key === 'Enter' && state.waiting) {
-			const item = items.findLast(item => item.ask), allow = item?.ask.find(option => option.kind === 'allow_once');
-			if (allow) { event.preventDefault(); event.stopPropagation(); post('answer', { id: item.id, option: allow.id }); }
+			const item = items.filter(item => item.k === 'tool').findLast(item => item.ask), allow = item?.ask?.find(option => option.kind === 'allow_once');
+			if (item && allow) { event.preventDefault(); event.stopPropagation(); post('answer', { id: item.id, option: allow.id }); }
 		}
 	}, true);
 
@@ -455,12 +512,13 @@
 		const before = input.value.slice(0, input.selectionStart);
 		const command = /^\/([\w:-]*)$/.exec(before), at = /(?:^|\s)@([^\s@]*)$/.exec(before);
 		if (command && commands.length) {
-			const text = command[1].toLowerCase();
+			const text = (command[1] ?? '').toLowerCase();
 			const found = commands.filter(({ name }) => name.toLowerCase().includes(text)).sort((a, b) => a.name.toLowerCase().indexOf(text) - b.name.toLowerCase().indexOf(text)).slice(0, 50);
 			showSuggestions(found.map(({ name, description }) => ({ label: `/${name}`, detail: description, run: () => { input.value = `/${name} ${input.value.slice(before.length)}`; input.selectionStart = input.selectionEnd = name.length + 2; } })));
 		} else if (at) {
-			mention = { query: at[1], from: before.length - at[1].length - 1, to: before.length };
-			post('search', { query: at[1] });
+			const query = at[1] ?? '';
+			mention = { query, from: before.length - query.length - 1, to: before.length };
+			post('search', { query });
 		} else if (menu?.suggest) {
 			closeMenu();
 		}
@@ -531,14 +589,22 @@
 		}
 		return false;
 	}
+	/** @param {{ label: string, run: () => void, detail?: string | undefined, title?: string | undefined, icon?: Element, current?: boolean, active?: boolean, extra?: Element }} row */
 	function menuRow({ label, detail, title, icon: mark, current, active, run, extra }) {
-		return h(`div.menu-row${current ? '.current' : ''}${active ? '.active' : ''}`, {
+		const row = h(`div.menu-row${current ? '.current' : ''}${active ? '.active' : ''}`, {
 			role: 'menuitem', title: title ?? detail, onclick: run,
-			onmousemove: event => { const row = event.currentTarget; if (!row.classList.contains('active')) { menu.element.querySelector('.active')?.classList.remove('active'); row.classList.add('active'); } },
+			onmousemove: () => { if (!row.classList.contains('active')) { menu.element.querySelector('.active')?.classList.remove('active'); row.classList.add('active'); } },
 		}, mark, h('span.menu-label', null, label), detail && h('span.menu-detail', null, detail), h('span.grow'), extra, current && icon('check'));
+		return row;
 	}
+	/**
+	 * @param {Picker} option
+	 * @param {string} value
+	 */
 	function choose(option, value) {
-		option.value = value;
+		// Shown at once; the agent's answer follows.
+		const chosen = (/** @type {Picker} */ picker) => picker.id === option.id ? { ...picker, value } : picker;
+		state = { ...state, options: state.options.map(chosen), mode: state.mode && chosen(state.mode) };
 		post('configure', { id: option.id, value });
 		drawComposer();
 	}
@@ -551,10 +617,12 @@
 		return search;
 	}
 	function modeMenu() {
-		return state.mode.values.map(value => menuRow({ label: value.name, detail: value.description, current: value.value === state.mode.value, run: () => { choose(state.mode, value.value); closeMenu(); input.focus(); } }));
+		const { mode } = state;
+		return !mode ? [] : mode.values.map(value => menuRow({ label: value.name, detail: value.description, current: value.value === mode.value, run: () => { choose(mode, value.value); closeMenu(); input.focus(); } }));
 	}
 	function modelMenu() {
 		const agents = state.agents.filter(agent => agent.installed || agent.id === state.agent?.id);
+		/** @type {Array<HTMLElement>} */
 		const parts = [h('div.agents', null, agents.map(agent => h(`button.agent${agent.id === state.agent?.id ? '.current' : ''}`, { title: items.length && agent.id !== state.agent?.id ? `Start a new chat with ${agent.name}` : agent.name, onclick: () => { post('agent', { id: agent.id }); closeMenu(); } }, agentIcon(agent.id), h('span', null, agent.name))),
 			h('button.agent', { title: 'Set Up Agents', onclick: () => { closeMenu(); post('setup'); } }, icon('plus'), h('span', null, 'Add')))];
 		const model = state.options.find(option => option.category === 'model');
@@ -570,7 +638,7 @@
 		if (others.length) {
 			parts.push(h('div.menu-section'), ...others.map(option => {
 				const select = h('select', { onchange: () => choose(option, select.value) }, option.values.map(value => h('option', { value: value.value }, value.name)));
-				select.value = option.value;
+				select.value = option.value ?? '';
 				return h('label.menu-setting', null, h('span', null, option.name), h('span.grow'), select);
 			}));
 		}
@@ -580,6 +648,7 @@
 		const minutes = Math.round((Date.now() - time) / 60_000);
 		return minutes < 1 ? 'now' : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
 	}
+	/** @param {State['history'][number]} entry */
 	const historyRow = entry => {
 		const row = menuRow({
 			label: entry.title || 'Untitled', title: entry.title, icon: agentIcon(entry.agentId), current: false, run: () => { closeMenu(); post('openThread', { id: entry.id }); },
@@ -620,12 +689,13 @@
 
 	// Messages from the extension
 
-	addEventListener('message', ({ data }) => {
+	addEventListener('message', (/** @type {MessageEvent<ToChatPage>} */ { data }) => {
 		switch (data.type) {
 			case 'thread':
 				remember();
 				thread = data.id;
-				({ items, changes, commands } = data);
+				({ changes, commands } = data);
+				items = [...data.items];
 				views.clear();
 				expanded.clear();
 				list.replaceChildren();
@@ -668,7 +738,7 @@
 			case 'files': showFiles(data.query, data.files); break;
 			case 'history': showHistory(); break;
 			case 'focus':
-				if (data.file) { files = [...files.filter(file => file.uri !== data.file.uri || file.range !== data.file.range), data.file]; drawComposer(); }
+				if (data.file) { attach(data.file); }
 				input.focus();
 				break;
 		}

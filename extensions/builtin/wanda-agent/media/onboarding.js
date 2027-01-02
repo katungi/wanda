@@ -1,14 +1,28 @@
 'use strict';
+/**
+ * @import { AgentInfo } from '../src/agents.ts'
+ * @import { OnboardingMessage, ToOnboardingPage } from '../src/messages.ts'
+ * @import { H, Post } from './page.d.ts'
+ */
 (() => {
 	const vscode = acquireVsCodeApi();
-	const post = (type, rest) => vscode.postMessage({ type, ...rest });
+	/** @type {Post<OnboardingMessage>} */
+	const post = (type, ...[rest]) => vscode.postMessage({ type, ...rest });
 	const media = document.body.dataset.media;
 	const saved = vscode.getState() ?? {};
-	let step = saved.step ?? 0, agents = [], chosen, look, folder = true, looked = false, all = false;
-	const app = document.getElementById('app');
+	let step = saved.step ?? 0, folder = true, looked = false, all = false;
+	/** @type {ReadonlyArray<AgentInfo>} */
+	let agents = [];
+	/** @type {string | undefined} */
+	let chosen;
+	/** @type {string | undefined} */
+	let look;
+	const app = document.getElementById('app') ?? document.body;
 
-	function h(selector, props, ...children) {
+	/** @type {H} */
+	const h = (selector, props, ...children) => {
 		const [tag, ...classes] = selector.split('.');
+		/** @type {any} Its properties are set by name. */
 		const element = document.createElement(tag || 'div');
 		if (classes.length) { element.className = classes.join(' '); }
 		for (const [key, value] of Object.entries(props ?? {})) {
@@ -17,18 +31,22 @@
 		}
 		element.append(...children.flat().filter(child => child !== undefined && child !== null && child !== false));
 		return element;
-	}
+	};
 	const mark = id => h('span.agent-icon', { style: id.startsWith('custom:') ? undefined : `--icon: url("${media}/agents/${id}.svg")` });
+	/** @param {AgentInfo} */
 	const status = agent => !agent.installed ? 'Not installed' : agent.outdated ? 'Update needed' : agent.signedIn === false ? 'Sign in needed' : agent.signedIn ? `Signed in${agent.account ? ` · ${agent.account}` : ''}` : 'Installed';
+	/** @param {AgentInfo | undefined} */
 	const usable = agent => agent?.installed && !agent.outdated;
 	const go = to => { step = to; vscode.setState({ step }); draw(); };
 
+	/** @param {AgentInfo} */
 	function choose(agent) {
 		chosen = agent.id;
 		if (usable(agent)) { post('agent', { id: agent.id }); }
 		draw();
 	}
 
+	/** @param {AgentInfo | undefined} */
 	function setup(agent) {
 		if (!agent || (usable(agent) && agent.signedIn !== false)) { return h('div.setup.none'); }
 		const login = usable(agent);
@@ -42,7 +60,7 @@
 
 	function agentStep() {
 		const rank = agent => usable(agent) ? agent.signedIn === false ? 1 : 0 : agent.outdated ? 2 : 3;
-		const sorted = agents.map((agent, i) => [agent, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([agent]) => agent);
+		const sorted = [...agents].sort((a, b) => rank(a) - rank(b));
 		const agent = agents.find(agent => agent.id === chosen);
 		// The ones that are not installed wait behind a row, unless there is nothing else to pick.
 		const shown = all || !agents.some(usable) ? sorted : sorted.filter(entry => entry.installed || entry === agent);
@@ -61,11 +79,13 @@
 	function preview(kind) {
 		return h(`div.preview.${kind}`, null, ...(kind === 'system' ? ['dark', 'light'] : [kind]).map(side => h(`div.pane.${side}`, null, h('i.side'), h('i.editor', null, h('b'), h('b'), h('b'), h('b')), h('i.chat', null, h('b'), h('b')))));
 	}
+	/** @type {ReadonlyArray<readonly [Extract<OnboardingMessage, { type: 'look' }>['look'], string]>} */
+	const looks = [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match System']];
 	function lookStep() {
 		return [
 			h('h1', null, 'Make it yours'),
 			h('p.lead', null, 'Pick a look, and bring over your settings, shortcuts and extensions.'),
-			h('div.looks', { role: 'radiogroup' }, [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match System']].map(([id, name]) => h(`button.look${look === id ? '.chosen' : ''}`, { type: 'button', role: 'radio', 'aria-checked': String(look === id), 'data-focus': id, onclick: () => { look = id; post('look', { look }); draw(); } }, preview(id), h('span', null, name)))),
+			h('div.looks', { role: 'radiogroup' }, looks.map(([id, name]) => h(`button.look${look === id ? '.chosen' : ''}`, { type: 'button', role: 'radio', 'aria-checked': String(look === id), 'data-focus': id, onclick: () => { look = id; post('look', { look: id }); draw(); } }, preview(id), h('span', null, name)))),
 			h('div.import', null, h('div', null, h('div.agent-name', null, 'Coming from another editor?'), h('div.agent-plan', null, 'Import from VS Code, Cursor or VSCodium.')), h('button.secondary', { onclick: () => post('import') }, 'Import Settings')),
 			h('div.buttons', null, h('button.link', { onclick: () => go(0) }, 'Back'), h('button.primary', { onclick: () => post('done', { openFolder: !folder }) }, folder ? 'Start Building' : 'Open a Folder')),
 			folder ? undefined : h('button.link.later', { onclick: () => post('done', {}) }, 'Finish Without a Folder'),
@@ -73,13 +93,14 @@
 	}
 
 	function draw() {
-		const focus = document.activeElement?.dataset?.focus;
-		const same = app.firstChild?.dataset.step === String(step);
+		const focus = document.activeElement instanceof HTMLElement && document.activeElement.dataset.focus;
+		const same = app.querySelector('main')?.dataset.step === String(step);
 		app.replaceChildren(h(`main${same ? '' : '.enter'}`, { 'data-step': String(step) }, h('img.mark', { src: `${media}/wanda.svg`, alt: '' }), ...(step ? lookStep() : agentStep()).filter(Boolean)));
-		if (focus) { app.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus(); }
+		const again = focus && app.querySelector(`[data-focus="${CSS.escape(focus)}"]`);
+		if (again instanceof HTMLElement) { again.focus(); }
 	}
 
-	addEventListener('message', ({ data }) => {
+	addEventListener('message', (/** @type {MessageEvent<ToOnboardingPage>} */ { data }) => {
 		if (data.agents) { agents = data.agents; }
 		if (data.type === 'state') { ({ look, folder } = data); chosen ??= data.agent; }
 		if (data.type === 'agents') {
@@ -87,7 +108,7 @@
 			if (!chosen && !looked) {
 				const ready = agents.find(agent => usable(agent) && agent.signedIn) ?? agents.find(usable);
 				if (ready) { choose(ready); }
-			} else if (usable(agents.find(agent => agent.id === chosen))) {
+			} else if (chosen && usable(agents.find(agent => agent.id === chosen))) {
 				post('agent', { id: chosen });
 			}
 			looked = true;
