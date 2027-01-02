@@ -111,7 +111,7 @@ pub fn paint_logo(place: Rect, window_height: f32, frame: &LogoFrame, palette: &
     let [x, y] = place.center();
     let scale = place.height / LOGO_HEIGHT * frame.scale;
     let placement = Placement::new([22., 38.], scale, 13., [x, y + frame.drop * window_height]);
-    let glow = if palette.is_light() { rgba([1., 1., 1.], 0.30 * opacity) } else { rgba([0.675, 1., 0.859], 0.17 * opacity) };
+    let glow = rgba([0.675, 1., 0.859], 0.17 * opacity);
     let blur = 15. * scale;
     for part in [0.25, 0.75] {
         if frame.wand > part {

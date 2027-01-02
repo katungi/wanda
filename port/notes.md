@@ -1861,3 +1861,14 @@ Decision (Artur, 2026-12-24): RSCode has the command of the extension codezombie
 - Trap: `vitest.config.mts` leaves the CommonJS files to Node. Through vitest, a file that a test imports and another file requires is loaded twice, each with its own state.
 - `bunfig.toml` keeps the root's `bun test` out of the folder, because `@effect/vitest` needs vitest.
 
+## Wanda's onboarding: the pixel rings, its colors and its sounds
+
+The first launch (`native/crates/app/src/onboarding`) is Wanda's own; upstream has no such screen. Its aurora and logo stay on the welcome. The steps where the user chooses lie on a flat dark ground with solid cards.
+
+- The rings (`onboarding/rings.rs` `Rings`) are stripes of the icon's colors in cells of 10 px over the window and 6 px on a card. They cover a step before the next one shows, bring another icon's colors, and fill a chosen card from where it was pressed. A chosen card keeps a slow strip at its right end (`paint_strip`).
+- Each icon has one dark palette (`onboarding/palette.rs` `IconVariant::palette`), Porcelain too, which was light before. The tests ask for a contrast of 7 for words on a card and 4.5 for words on a chosen one or the main button, where 7 was asked before.
+- Stripes over the whole window move every 90 ms and no faster, so that they do not flash. With reduced motion, steps, colors and cards change at once and the strip stands still.
+- While stripes run behind words, the words lie on a solid box (`onboarding/surface.rs` `backed`).
+- The sounds are seven cues of [ruido](https://github.com/AnaArsonist/ruido) in its `plastic` theme, at most 0.3 s long. ruido synthesizes them in a page as they play; the app has no Web Audio, so `port/tools/generate/onboarding-sounds.mjs` renders them into `media`. ruido and [Cuelume](https://github.com/danielwh2/cuelume), which it credits, both give each action one short quiet cue and have no music. Wanda follows that: the score, the loop under the welcome, the ticks on hover and the chime of each icon are gone.
+- Frames, by design and not measured: the rings take about 4,000 quads for a whole window while they run. At rest, the welcome draws every 33 ms, a step with a strip every 160 ms, and any other step not at all; before, every step drew every 33 ms.
+- The check: `port/tools/checks/cargo-test -p app onboarding`.

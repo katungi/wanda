@@ -174,21 +174,47 @@ fn the_look_is_written_as_it_is_chosen(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn only_the_welcome_has_music_and_options_click(cx: &mut TestAppContext) {
+fn the_star_sounds_once_and_only_in_the_launch(cx: &mut TestAppContext) {
+    let (_dir, _workbench, onboarding, cx) = onboarded(Kind::Full, false, cx);
+    let sounds = |cx: &mut VisualTestContext| onboarding.read_with(cx, |onboarding, _| onboarding.sound.is_playing(Cue::StarRings));
+    onboarding.update(cx, |onboarding, _| (onboarding.star_rang, onboarding.sound) = (false, Sound::new(false)));
+    at(&onboarding, STAR_RINGS_AT - 1., cx);
+    assert!(!sounds(cx));
+    at(&onboarding, STAR_RINGS_AT, cx);
+    assert!(sounds(cx));
+    onboarding.update(cx, |onboarding, _| (onboarding.star_rang, onboarding.sound) = (false, Sound::new(false)));
+    at(&onboarding, INTRO_END, cx);
+    assert!(!sounds(cx), "the launch was skipped");
+}
+
+#[gpui::test]
+fn the_rings_bring_an_icons_colors_unless_motion_is_reduced(cx: &mut TestAppContext) {
+    for reduces_motion in [false, true] {
+        let (_dir, _workbench, onboarding, cx) = onboarded(Kind::Full, reduces_motion, cx);
+        at(&onboarding, INTRO_END, cx);
+        onboarding.update_in(cx, |onboarding, window, cx| {
+            let before = onboarding.palette(INTRO_END);
+            onboarding.activate("icon-3", window, cx);
+            let chosen = IconVariant::ALL[3].palette();
+            assert_eq!(onboarding.palette(INTRO_END), if reduces_motion { chosen } else { before });
+            assert_eq!(onboarding.palette(INTRO_END + REPAINT_FLIP_MS), chosen);
+            assert_eq!(onboarding.repainting(INTRO_END).is_some(), !reduces_motion);
+            assert!(onboarding.repainting(INTRO_END + REPAINT_MS).is_none());
+        });
+    }
+}
+
+#[gpui::test]
+fn the_welcome_is_silent_and_options_click(cx: &mut TestAppContext) {
     let (_dir, _workbench, onboarding, cx) = onboarded(Kind::Full, false, cx);
     at(&onboarding, INTRO_END, cx);
     onboarding.update_in(cx, |onboarding, window, cx| {
-        assert!(onboarding.sound.is_playing(Cue::Ambience));
+        assert!(![Cue::StarRings, Cue::Advance, Cue::Press].iter().any(|cue| onboarding.sound.is_playing(*cue)));
         onboarding.go(Step::AgentSelection, Direction::Forward, cx);
-        assert!(!onboarding.sound.is_playing(Cue::Ambience));
+        assert!(onboarding.sound.is_playing(Cue::Advance));
         onboarding.activate("agent-claude", window, cx);
         assert!(onboarding.sound.is_playing(Cue::Press) && !onboarding.sound.is_playing(Cue::Release));
         onboarding.activate("agent-claude", window, cx);
         assert!(onboarding.sound.is_playing(Cue::Release));
-    });
-    at(&onboarding, INTRO_END + 2000., cx);
-    onboarding.update(cx, |onboarding, cx| {
-        onboarding.go(Step::Welcome, Direction::Backward, cx);
-        assert!(onboarding.sound.is_playing(Cue::Ambience));
     });
 }

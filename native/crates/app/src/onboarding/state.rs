@@ -1,6 +1,6 @@
 //! Which step the onboarding shows and how it goes from one to the next. Times are [`super::clock::Clock`]'s.
 
-use super::timeline::{ELEMENT_STAGGER_MS, STEP_ENTER_MS, STEP_EXIT_MS, exit_easing, progress, rise_easing, smoothstep};
+use super::timeline::{STEP_COVER_MS, STEP_SWEEP_MS, progress, rise_easing};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Step {
@@ -47,18 +47,17 @@ pub enum Direction {
     Backward,
 }
 
-/// The step on screen, with the one it replaced for as long as that leaves.
+/// The step on screen, with the one it replaced for as long as the rings take to cover that.
 #[derive(Clone, Copy, Debug)]
 pub struct Navigation {
     step: Step,
     leaving: Option<Step>,
-    direction: Direction,
     changed_at: f32,
 }
 
 impl Navigation {
     pub fn new() -> Self {
-        Self { step: Step::Intro, leaving: None, direction: Direction::Forward, changed_at: f32::NEG_INFINITY }
+        Self { step: Step::Intro, leaving: None, changed_at: f32::NEG_INFINITY }
     }
 
     /// The step the user is in, from the moment they asked for it.
@@ -77,52 +76,42 @@ impl Navigation {
         }
     }
 
-    /// Whether it took: a second press while the last step still leaves does not skip one.
-    pub fn go(&mut self, step: Step, direction: Direction, now: f32) -> bool {
-        if step == self.step || self.is_leaving(now) || matches!(self.step, Step::EditorReveal | Step::Completed) {
+    /// Whether it took: a second press while the last step is still being covered does not skip one.
+    pub fn go(&mut self, step: Step, now: f32) -> bool {
+        if step == self.step || self.is_covering(now) || matches!(self.step, Step::EditorReveal | Step::Completed) {
             return false;
         }
-        *self = Self { step, leaving: Some(self.step), direction, changed_at: now };
+        *self = Self { step, leaving: Some(self.step), changed_at: now };
         true
     }
 
     #[cfg(test)]
     pub fn advance(&mut self, now: f32) -> bool {
-        self.go(self.step.next(), Direction::Forward, now)
+        self.go(self.step.next(), now)
     }
 
     #[cfg(test)]
     pub fn back(&mut self, now: f32) -> bool {
-        self.step.previous().is_some_and(|step| self.go(step, Direction::Backward, now))
+        self.step.previous().is_some_and(|step| self.go(step, now))
     }
 
     pub fn complete(&mut self) {
         *self = Self { step: Step::Completed, ..Self::new() };
     }
 
-    fn is_leaving(&self, now: f32) -> bool {
-        self.leaving.is_some() && now - self.changed_at < STEP_EXIT_MS
+    /// Whether the rings still close over the last step.
+    pub fn is_covering(&self, now: f32) -> bool {
+        self.leaving.is_some() && now - self.changed_at < STEP_COVER_MS
     }
 
-    /// The step to draw.
-    pub fn shown(&self, now: f32) -> Step {
-        self.leaving.filter(|_| self.is_leaving(now)).unwrap_or(self.step)
+    /// The step to draw, when the rings take `cover` milliseconds to close.
+    pub fn shown(&self, cover: f32, now: f32) -> Step {
+        self.leaving.filter(|_| now - self.changed_at < cover).unwrap_or(self.step)
     }
 
-    /// The opacity and the offset in pixels of the shown step's `index`th element.
-    pub fn motion(&self, index: usize, now: f32) -> (f32, f32) {
-        let sign = if self.direction == Direction::Forward { 1. } else { -1. };
-        if self.is_leaving(now) {
-            let gone = exit_easing(progress(now, self.changed_at, STEP_EXIT_MS));
-            return (1. - gone, -12. * gone * sign);
-        }
-        let entered = progress(now, self.changed_at + STEP_EXIT_MS + index as f32 * ELEMENT_STAGGER_MS, STEP_ENTER_MS);
-        (smoothstep(entered * 1.25), 20. * (1. - rise_easing(entered)) * sign)
-    }
-
-    /// Whether anything of the shown step, with up to `elements` of them, still moves.
-    pub fn is_moving(&self, elements: usize, now: f32) -> bool {
-        now - self.changed_at < STEP_EXIT_MS + elements as f32 * ELEMENT_STAGGER_MS + STEP_ENTER_MS
+    /// Whether the rings of the last change are still on screen.
+    pub fn is_sweeping(&self, now: f32) -> bool {
+        now - self.changed_at < STEP_SWEEP_MS
     }
 }
 
@@ -143,13 +132,6 @@ impl Motion {
     pub fn value(&self, now: f32) -> f32 {
         let t = progress(now, self.at, self.duration);
         self.from + (self.to - self.from) * rise_easing(t)
-    }
-
-    /// The same with a single small overshoot.
-    pub fn sprung(&self, now: f32) -> f32 {
-        let t = progress(now, self.at, self.duration);
-        let spring = 1. - (1. - t).powi(3) * (t * std::f32::consts::PI * 1.35).cos();
-        self.from + (self.to - self.from) * if t >= 1. { 1. } else { spring }
     }
 
     pub fn target(&self) -> f32 {
@@ -199,24 +181,19 @@ mod tests {
         assert!(navigation.advance(1000.));
         assert!(!navigation.advance(1100.));
         assert_eq!(navigation.step(), Step::IconSelection);
-        assert_eq!(navigation.shown(1100.), Step::Welcome);
-        assert_eq!(navigation.shown(1000. + STEP_EXIT_MS), Step::IconSelection);
-        assert!(navigation.advance(1000. + STEP_EXIT_MS));
+        assert!(!navigation.advance(1000. + STEP_COVER_MS - 1.));
+        assert!(navigation.advance(1000. + STEP_COVER_MS));
     }
 
     #[test]
-    fn steps_leave_up_and_arrive_from_below_and_the_other_way_back() {
+    fn a_step_changes_under_the_rings_or_at_once_without_them() {
         let mut navigation = Navigation { step: Step::Welcome, ..Navigation::new() };
+        assert!(!navigation.is_sweeping(0.));
         navigation.advance(0.);
-        let (opacity, offset) = navigation.motion(0, 150.);
-        assert!(opacity < 1. && offset < 0.);
-        assert_eq!(navigation.motion(0, STEP_EXIT_MS), (0., 20.));
-        assert!(navigation.motion(2, 400.).0 < navigation.motion(0, 400.).0, "one after the other");
-        assert_eq!(navigation.motion(3, 2000.), (1., 0.));
-        assert!(!navigation.is_moving(4, 2000.));
-        navigation.back(2000.);
-        assert!(navigation.motion(0, 2150.).1 > 0.);
-        assert_eq!(navigation.motion(0, 2000. + STEP_EXIT_MS), (0., -20.));
+        assert_eq!(navigation.shown(STEP_COVER_MS, STEP_COVER_MS - 1.), Step::Welcome);
+        assert_eq!(navigation.shown(STEP_COVER_MS, STEP_COVER_MS), Step::IconSelection);
+        assert_eq!(navigation.shown(0., 0.), Step::IconSelection, "with reduced motion");
+        assert!(navigation.is_sweeping(STEP_COVER_MS) && !navigation.is_sweeping(STEP_SWEEP_MS));
     }
 
     #[test]
@@ -227,6 +204,5 @@ mod tests {
         motion.send(0., 100., 50.);
         assert_eq!(motion.value(50.), half);
         assert_eq!(motion.value(150.), 0.);
-        assert_eq!(motion.sprung(150.), 0.);
     }
 }

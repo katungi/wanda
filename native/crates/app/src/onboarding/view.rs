@@ -4,7 +4,9 @@
 use gpui::{AnyElement, BoxShadow, Context, Div, FontWeight, MouseButton, Render, SharedString, Stateful, TextRun, Window, canvas, div, point, prelude::*, px};
 
 use super::palette::{IconVariant, rgba};
+use super::rings::Rings;
 use super::state::{PAGES, Step};
+use super::surface::{backed, tinted};
 use super::timeline::{BUTTON_AT, HEADLINE_AT, LogoFrame, RISE_MS, Rect, STAR_RINGS_AT, SUBTITLE_AT, lerp, sample_logo, sample_rise, smoothstep};
 use super::{Kind, Onboarding, Touch, WINDOW_FADE_MS, logo};
 use crate::nls::localize_args;
@@ -89,7 +91,7 @@ pub fn headline(line: SharedString, size: f32, available: f32, color: gpui::Rgba
 }
 
 /// `element` at `offset` from its place.
-pub fn risen(element: impl IntoElement, (opacity, offset): (f32, f32)) -> Div {
+fn risen(element: impl IntoElement, (opacity, offset): (f32, f32)) -> Div {
     div().flex_none().relative().top(px(offset)).opacity(opacity).child(element)
 }
 
@@ -103,7 +105,7 @@ impl Onboarding {
             move |onboarding: &mut Self, cx: &mut Context<Self>| onboarding.send_touch(touch, &id, value, cx)
         };
         let (press, release, release_outside) = (on(Touch::Press, true), on(Touch::Press, false), on(Touch::Press, false));
-        let (hovered, clicked) = (id.clone(), id.clone());
+        let (hovered, clicked, placed, places) = (id.clone(), id.clone(), id.clone(), self.places.clone());
         let ring = rgba(self.palette(self.clock.now()).text, 0.55);
         let focused = self.focused.as_ref() == Some(&id);
         div()
@@ -111,11 +113,15 @@ impl Onboarding {
             .role(gpui::Role::Button)
             .aria_label(label)
             .cursor_pointer()
-            .on_hover(cx.listener(move |onboarding, hover: &bool, _, cx| onboarding.hover(&hovered, *hover, cx)))
+            .on_hover(cx.listener(move |onboarding, hover: &bool, _, cx| onboarding.send_touch(Touch::Hover, &hovered, *hover, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |onboarding, _, _, cx| press(onboarding, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(move |onboarding, _, _, cx| release(onboarding, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(move |onboarding, _, _, cx| release_outside(onboarding, cx)))
-            .on_click(cx.listener(move |onboarding, _, window, cx| onboarding.activate(&clicked, window, cx)))
+            .on_click(cx.listener(move |onboarding, event: &gpui::ClickEvent, window, cx| {
+                onboarding.pressed_at = event.mouse_position().map(|at| (clicked.clone(), at));
+                onboarding.activate(&clicked, window, cx);
+            }))
+            .child(canvas(move |bounds, _, _| { places.borrow_mut().insert(placed, bounds); }, |_, _, _, _| ()).absolute().inset_0())
             .when(focused, |control| control.shadow(vec![BoxShadow { color: ring.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false }]))
     }
 
@@ -124,29 +130,19 @@ impl Onboarding {
         let now = self.clock.now();
         let palette = self.palette(now);
         let (hover, press) = (self.touch(Touch::Hover, "next").value(now), self.touch(Touch::Press, "next").value(now));
-        let scale = 1. - 0.04 * press;
-        let color = palette.button.map(|c| lerp(c, if palette.is_light() { 0. } else { 1. }, hover));
-        let focused = self.focused.as_deref() == Some("next");
-        let mut shadows = vec![BoxShadow { color: rgba([0., 0.12, 0.10], 0.21 + 0.1 * hover).into(), offset: point(px(0.), px(6. + 4. * hover)), blur_radius: px(11. + 4. * hover), spread_radius: px(0.), inset: false }];
-        if focused {
-            shadows.push(BoxShadow { color: rgba(palette.text, 0.5).into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(3.), inset: false });
-        }
         let button = self
             .pressable("next", label.clone(), cx)
-            .relative()
-            .top(px(-3. * hover * (1. - press)))
-            .px(px(25. * scale))
-            .h(px(48. * scale))
+            .px(px(20.))
+            .h(px(42.))
             .flex()
             .items_center()
-            .rounded(px(24.))
-            .bg(rgba(color, 1.))
-            .text_color(rgba(palette.button_text, 1.))
-            .text_size(px(15. * scale))
+            .rounded(px(4.))
+            .bg(rgba(tinted(palette.hi, palette.text, 0.16 * hover * (1. - press)), 1.))
+            .text_color(rgba(palette.ink, 1.))
+            .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
-            .shadow(shadows)
             .child(label);
-        div().flex_none().h(px(48.)).flex().items_center().justify_center().child(button).into_any_element()
+        div().flex_none().h(px(48.)).flex().items_center().justify_center().child(backed(button, self.ground(now))).into_any_element()
     }
 
     /// A control of only words.
@@ -155,13 +151,12 @@ impl Onboarding {
         let now = self.clock.now();
         let hover = self.touch(Touch::Hover, &id).value(now);
         let color = rgba(self.palette(now).muted, lerp(0.62, 1., hover));
-        self.pressable(id, label.clone(), cx).px(px(10.)).py(px(6.)).rounded(px(8.)).text_size(px(13.)).text_color(color).child(label)
+        self.pressable(id, label.clone(), cx).px(px(10.)).py(px(6.)).rounded(px(4.)).text_size(px(13.)).text_color(color).child(label)
     }
 
-    /// The offset and opacity of the shown step's `index`th element.
-    pub(super) fn element_motion(&self, index: usize, now: f32) -> (f32, f32) {
-        let (opacity, offset) = self.navigation.motion(index, now);
-        (opacity, if self.reduces_motion { 0. } else { offset })
+    /// What [`backed`] puts behind words on the bare background while rings run over that.
+    fn ground(&self, now: f32) -> Option<gpui::Rgba> {
+        self.repainting(now).map(|_| rgba(self.palette(now).base, 1.))
     }
 
     /// A step's headline and the line under it.
@@ -174,8 +169,8 @@ impl Onboarding {
             .flex()
             .flex_col()
             .items_center()
-            .child(risen(headline(title, size, width - 80., rgba(palette.text, 1.), window), self.element_motion(0, now)))
-            .child(risen(div().mt(px(height * 0.012)).max_w(px(560.)).text_center().text_size(px((size * 0.38).clamp(14., 18.))).line_height(px(26.)).text_color(rgba(palette.muted, 0.81)).child(subtitle), self.element_motion(1, now)))
+            .child(backed(headline(title, size, width - 80., rgba(palette.text, 1.), window), self.ground(now)))
+            .child(backed(div().max_w(px(560.)).text_center().text_size(px((size * 0.38).clamp(14., 18.))).line_height(px(26.)).text_color(rgba(palette.muted, 0.81)).child(subtitle), self.ground(now)).mt(px(height * 0.012)))
     }
 
     fn welcome(&mut self, now: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -183,21 +178,20 @@ impl Onboarding {
         let layout = WelcomeLayout::of(width, height);
         let palette = self.palette(now);
         let launching = self.navigation.changed_at() == f32::NEG_INFINITY;
-        let motion = |index: usize, at: f32| match launching {
+        let motion = |at: f32| match launching {
             true => {
                 let (opacity, rest) = sample_rise(now, at, RISE_MS);
                 (opacity, 20. * rest)
             }
-            false => self.element_motion(index, now),
+            false => (1., 0.),
         };
         let frame = if launching { sample_logo(now) } else { LogoFrame::RESTING };
-        let logo_motion = if launching { (1., 0.) } else { self.element_motion(0, now) };
-        let (headline_motion, subtitle_motion, button_motion) = (motion(1, HEADLINE_AT), motion(2, SUBTITLE_AT), motion(3, BUTTON_AT));
+        let (headline_motion, subtitle_motion, button_motion) = (motion(HEADLINE_AT), motion(SUBTITLE_AT), motion(BUTTON_AT));
         let row = |top: f32| div().absolute().left_0().w_full().top(px(top)).flex().justify_center();
         let button = self.primary_button(text("getStarted", "Get started →"), cx);
         div()
             .size_full()
-            .child(div().absolute().inset_0().opacity(logo_motion.0).top(px(logo_motion.1)).child(
+            .child(div().absolute().inset_0().child(
                 canvas(|_, _, _| (), move |bounds, (), window, _| {
                     let place = Rect { x: layout.logo.x + f32::from(bounds.origin.x), y: layout.logo.y + f32::from(bounds.origin.y), ..layout.logo };
                     logo::paint_logo(place, height, &frame, &palette, window);
@@ -224,73 +218,65 @@ impl Onboarding {
             .map(|(index, icon)| {
                 let id = SharedString::from(format!("icon-{index}"));
                 let chosen = icon == self.icon;
-                if self.touch(Touch::Chosen, &id).target() != f32::from(u8::from(chosen)) {
-                    self.send_touch(Touch::Chosen, &id, chosen, cx);
-                }
                 let (hover, press) = (self.touch(Touch::Hover, &id).value(now), self.touch(Touch::Press, &id).value(now));
-                let (chosen_soft, spring) = (self.touch(Touch::Chosen, &id).value(now), self.touch(Touch::Chosen, &id).sprung(now));
-                let scale = (1. + 0.06 * hover * (1. - chosen_soft) + 0.08 * spring) * (1. - 0.04 * press);
-                let degrees = if self.reduces_motion { 0. } else { -6. * hover * (1. - chosen_soft) };
-                let lift = -4. * spring;
-                let outline = rgba(palette.text, 0.55 * chosen_soft);
-                let label = rgba(palette.muted, lerp(0.5, 1., chosen_soft.max(hover)));
+                let size = side * (1. - 0.04 * press);
+                let outline = rgba(palette.text, 1.);
+                let label = rgba(palette.muted, if chosen { 1. } else { lerp(0.62, 1., hover) });
                 let drawing = canvas(|_, _, _| (), move |bounds, (), window, cx| {
-                    let size = side * scale;
-                    let [x, y] = [f32::from(bounds.center().x) - size / 2., f32::from(bounds.center().y) - size / 2. + lift];
-                    let grown = 5. * chosen_soft;
-                    if chosen_soft > 0.01 {
+                    let [x, y] = [f32::from(bounds.center().x) - size / 2., f32::from(bounds.center().y) - size / 2.];
+                    if chosen {
+                        // Three pixels wide, and four from the icon.
+                        let grown = 7.;
                         let ring = gpui::Bounds { origin: point(px(x - grown), px(y - grown)), size: gpui::size(px(size + 2. * grown), px(size + 2. * grown)) };
-                        window.paint_quad(gpui::quad(ring, px(size * 0.23 + grown), gpui::transparent_black(), px(1.5), outline, gpui::BorderStyle::Solid));
+                        window.paint_quad(gpui::quad(ring, px(size * 0.23 + grown), gpui::transparent_black(), px(3.), outline, gpui::BorderStyle::Solid));
                     }
-                    logo::paint_icon(Rect { x, y, width: size, height: size }, degrees, icon, window, cx);
+                    logo::paint_icon(Rect { x, y, width: size, height: size }, 0., icon, window, cx);
                 });
-                let control = self
-                    .pressable(id, icon.name(), cx)
+                let name = div().text_size(px(13.)).text_color(label).font_weight(if chosen { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(icon.name());
+                let ground = self.ground(now);
+                self.pressable(id, icon.name(), cx)
                     .aria_selected(chosen)
                     .rounded(px(side * 0.25))
                     .flex()
                     .flex_col()
                     .items_center()
                     .child(drawing.size(px(side + 12.)))
-                    .child(div().mt(px(10.)).text_size(px(13.)).text_color(label).font_weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL }).child(icon.name()));
-                risen(control, self.element_motion(2 + index, now))
+                    .child(backed(name, ground).mt(px(12.)))
             })
             .collect();
         let button = self.primary_button(text("continue", "Continue →"), cx);
-        let motion = self.element_motion(7, now);
         page(height)
             .child(title)
             .child(div().flex_none().flex().gap(px((side * 0.22).max(12.))).children(icons))
-            .child(risen(button, motion))
+            .child(button)
             .into_any_element()
     }
 
-    /// The way back, the dots, the way out and the sound.
-    fn chrome(&mut self, now: f32, cx: &mut Context<Self>) -> AnyElement {
-        let step = self.navigation.step();
+    /// The way back from `step`, which page it is, the way out and the sound.
+    fn chrome(&mut self, step: Step, now: f32, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.palette(now);
+        let ground = self.ground(now);
         let arrives = if self.navigation.changed_at() == f32::NEG_INFINITY { sample_rise(now, BUTTON_AT + 250., RISE_MS).0 } else { 1. };
         let dots = PAGES.iter().map(|page| {
             let current = *page == step;
-            div().w(px(if current { 18. } else { 6. })).h(px(6.)).rounded(px(3.)).bg(rgba(palette.text, if current { 0.9 } else { 0.28 }))
+            div().w(px(if current { 24. } else { 8. })).h(px(8.)).bg(if current { rgba(palette.hi, 1.) } else { rgba(palette.text, 0.3) })
         });
-        let dots = div().absolute().bottom(px(33.)).left_0().w_full().flex().justify_center().gap(px(7.)).children(dots.collect::<Vec<_>>());
-        let back = step.previous().map(|_| div().absolute().left(px(22.)).bottom(px(22.)).child(self.quiet_button("back", text("back", "← Back"), cx)));
-        let skip = div().absolute().right(px(22.)).bottom(px(22.)).child(self.quiet_button("skip", text("skip", "Skip setup"), cx));
+        let dots = backed(div().flex().gap(px(6.)).children(dots), ground);
+        let dots = div().absolute().bottom(px(32.)).left_0().w_full().flex().justify_center().child(dots);
+        let back = step.previous().map(|_| div().absolute().left(px(22.)).bottom(px(22.)).child(backed(self.quiet_button("back", text("back", "← Back"), cx), ground)));
+        let skip = div().absolute().right(px(22.)).bottom(px(22.)).child(backed(self.quiet_button("skip", text("skip", "Skip setup"), cx), ground));
         let muted = self.sound.is_muted();
         let label = if muted { text("unmute", "Turn sound on") } else { text("mute", "Turn sound off") };
         let hover = self.touch(Touch::Hover, "sound").value(now);
         let sound = self
             .pressable("sound", label, cx)
-            .absolute()
-            .right(px(22.))
-            .top(px(18.))
             .size(px(30.))
-            .rounded(px(15.))
+            .rounded(px(4.))
             .flex()
             .items_center()
             .justify_center()
             .child(self.glyph(if muted { "mute" } else { "unmute" }, 16., rgba(palette.muted, lerp(0.5, 1., hover))));
+        let sound = div().absolute().right(px(22.)).top(px(18.)).child(backed(sound, ground));
         div().absolute().inset_0().opacity(arrives).child(dots).children(back).child(skip).child(sound).into_any_element()
     }
 }
@@ -310,6 +296,7 @@ impl Render for Onboarding {
         #[cfg(target_os = "macos")]
         self.show_window_buttons(now, window);
         self.controls.clear();
+        self.has_strip = false;
         let palette = self.palette(now);
         let appears = self.appears_at.map_or(1., |at| smoothstep((now - at) / WINDOW_FADE_MS));
         let reveal = self.reveal(now);
@@ -327,7 +314,7 @@ impl Render for Onboarding {
             aurora.ripple = star_ripple(now, aurora.center);
             aurora
         };
-        let shown = self.navigation.shown(now);
+        let shown = self.navigation.shown(self.cover_ms(), now);
         let content = match shown {
             Step::Intro | Step::Welcome => Some(self.welcome(now, window, cx)),
             Step::IconSelection => Some(self.icon_selection(now, window, cx)),
@@ -337,10 +324,29 @@ impl Render for Onboarding {
             Step::EditorReveal | Step::Completed => None,
         };
         let revealing = shown == Step::EditorReveal || shown == Step::Completed;
-        let chrome = (!revealing && self.request.kind == Kind::Full).then(|| self.chrome(now, cx));
+        let chrome = (!revealing && self.request.kind == Kind::Full).then(|| self.chrome(shown, now, cx));
         let editor = revealing.then(|| self.revealed_editor(now, window, cx));
         let scrubber = self.scrubber_panel(now, cx);
         self.schedule_frame(now, window, cx);
+        // The welcome keeps the light it was launched with; what the user chooses from is on a flat ground.
+        let lit = matches!(shown, Step::Intro | Step::Welcome);
+        let repaint = self.repainting(now).filter(|_| !lit);
+        let repainting = repaint.map(|repaint| {
+            let colors = self.icon.palette();
+            canvas(|_, _, _| (), move |bounds, (), window, _| {
+                let (center, far) = (bounds.center(), f32::from(bounds.size.width).hypot(bounds.size.height.into()));
+                let origin = repaint.origin.unwrap_or([center.x.into(), center.y.into()]);
+                Rings::repaint(origin, far, now - repaint.at, now).paint(bounds, Some(rgba(colors.base, 1.)), &colors, window);
+            })
+        });
+        let sweep = self.is_sweeping(now).then(|| {
+            let (from, elapsed) = (self.sweep_from, now - self.navigation.changed_at());
+            canvas(|_, _, _| (), move |bounds, (), window, _| {
+                let (center, far) = (bounds.center(), f32::from(bounds.size.width).hypot(bounds.size.height.into()));
+                let origin = from.unwrap_or([center.x.into(), center.y.into()]);
+                Rings::sweep(origin, far, elapsed, now).paint(bounds, None, &palette, window);
+            })
+        });
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let light = canvas(|_, _, _| (), move |bounds, (), window, _| window.paint_aurora(bounds, aurora));
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -365,8 +371,9 @@ impl Render for Onboarding {
                     .absolute()
                     .inset_0()
                     .opacity(1. - reveal.background_gone)
-                    .bg(rgba(palette.base, 1.))
-                    .child(light.size_full()),
+                    .bg(rgba(repaint.map_or(palette, |repaint| repaint.from).base, 1.))
+                    .children(lit.then(|| light.size_full()))
+                    .children(repainting.map(|rings| rings.absolute().inset_0())),
             )
             // The window has no title bar while the onboarding covers it.
             .child(div().absolute().top_0().left_0().w_full().h(px(48.)).on_mouse_down(MouseButton::Left, |event, window, _| {
@@ -375,6 +382,7 @@ impl Render for Onboarding {
             .children(content.map(|content| div().absolute().inset_0().opacity(appears).child(content)))
             .children(chrome)
             .children(editor)
+            .children(sweep.map(|rings| rings.absolute().inset_0()))
             .children(scrubber)
     }
 }
