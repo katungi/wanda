@@ -1,7 +1,6 @@
-import { Uri } from 'vscode';
-import type { WebviewView } from 'vscode';
+import type { Uri, WebviewView } from 'vscode';
 import type { Selection, ToChatPage } from './messages.ts';
-import { page } from './page.ts';
+import { openPage } from './page.ts';
 
 /** The page of the chat panel. The editor can close it and open a new one at any time. */
 export class ChatPage {
@@ -13,14 +12,13 @@ export class ChatPage {
 	open(view: WebviewView, extension: Uri, receive: (message: unknown) => void) {
 		const opened = { view, listening: false };
 		this.opened = opened;
-		view.webview.options = { enableScripts: true, localResourceRoots: [Uri.joinPath(extension, 'media')] };
 		view.webview.onDidReceiveMessage(receive);
 		view.onDidDispose(() => {
 			if (this.opened === opened) {
 				this.opened = undefined;
 			}
 		});
-		view.webview.html = page(view.webview, extension, 'chat', ['vendor.js', 'chat.js']);
+		openPage(view.webview, extension, 'chat', ['media/vendor.js', 'dist/chat.js']);
 	}
 
 	get isOpen() {
