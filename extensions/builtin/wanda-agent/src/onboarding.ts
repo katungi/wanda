@@ -8,7 +8,7 @@ import type { Run } from './editor.ts';
 import type { EditorError } from './errors.ts';
 import { decodeOnboardingMessage } from './messages.ts';
 import type { OnboardingMessage, ToOnboardingPage } from './messages.ts';
-import { page } from './page.ts';
+import { openPage } from './page.ts';
 import { fieldsOf } from './protocol.ts';
 import { makeShared } from './shared.ts';
 
@@ -56,10 +56,9 @@ export const makeOnboarding = Effect.fnUntraced(function* ({ extensionUri }: Ext
 			panel.reveal();
 			return;
 		}
-		const media = Uri.joinPath(extensionUri, 'media');
-		const opened = window.createWebviewPanel('wanda.onboarding', 'Welcome to Wanda', ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
+		const opened = window.createWebviewPanel('wanda.onboarding', 'Welcome to Wanda', ViewColumn.One, { retainContextWhenHidden: true });
 		panel = opened;
-		opened.iconPath = Uri.joinPath(media, 'wanda.svg');
+		opened.iconPath = Uri.joinPath(extensionUri, 'media', 'wanda.svg');
 		const listeners = [
 			opened.webview.onDidReceiveMessage((given: unknown) => {
 				const message = decodeOnboardingMessage(given);
@@ -80,7 +79,7 @@ export const makeOnboarding = Effect.fnUntraced(function* ({ extensionUri }: Ext
 				listener.dispose();
 			}
 		});
-		opened.webview.html = page(opened.webview, extensionUri, 'onboarding', ['onboarding.js']);
+		openPage(opened.webview, extensionUri, 'onboarding', ['dist/onboarding.js']);
 	});
 	return { show };
 });

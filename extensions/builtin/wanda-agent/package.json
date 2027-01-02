@@ -155,8 +155,10 @@
 		}
 	},
 	"scripts": {
-		"build": "bun build ./src/extension.ts --outdir=dist --target=node --format=cjs --external=vscode",
-		"watch": "bun run build --watch",
+		"build": "bun run build:extension && bun run build:pages",
+		"build:extension": "bun build ./src/extension.ts --outdir=dist --target=node --format=cjs --external=vscode",
+		"build:pages": "bun build ./src/pages/chat.ts ./src/pages/onboarding.ts --outdir=dist --target=browser --format=iife",
+		"watch": "bun run build:extension --watch & bun run build:pages --watch",
 		"lint": "effect-tsgo --tsrs-lint oxlint --deny-warnings .",
 		"test": "vitest run"
 	},

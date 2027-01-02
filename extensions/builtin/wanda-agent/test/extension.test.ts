@@ -33,7 +33,7 @@ afterEach(async () => {
 it('a message gets its reply, and the chat opens again in the next window', async () => {
 	activate(context);
 	const page = openPanel();
-	expect(page.html).toContain('chat.js');
+	expect(page.html).toContain('/dist/chat.js');
 	page.say({ type: 'ready' });
 	await until(() => { expect(last(page, 'state')?.options).toMatchObject([{ id: 'model' }]); });
 	page.say({ type: 'send', message: { text: 'hi', files: [], images: [] } });
