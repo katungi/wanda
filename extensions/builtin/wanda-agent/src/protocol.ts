@@ -75,12 +75,28 @@ export type PermissionOutcome = { readonly outcome: 'cancelled' } | { readonly o
 
 const Value = Schema.Struct({ value: Schema.String, name: maybe(Schema.String), description: maybe(Schema.String) });
 const ValueGroup = Schema.Struct({ name: maybe(Schema.String), options: Schema.Array(Value) });
-export const decodeConfigOption = Schema.decodeUnknownOption(Schema.Struct({
+const ConfigOption = Schema.Struct({
 	type: Schema.Literal('select'), id: Schema.String, name: maybe(Schema.String), category: maybe(Schema.String), currentValue: any, options: maybe(Schema.Array(Schema.Union([ValueGroup, Value]))),
-}));
-export const decodeModes = Schema.decodeUnknownOption(Schema.Struct({
+});
+const Modes = Schema.Struct({
 	currentModeId: Schema.String, availableModes: Schema.Array(Schema.Struct({ id: Schema.String, name: maybe(Schema.String), description: maybe(Schema.String) })),
-}));
+});
+const decodeConfigOption = Schema.decodeUnknownOption(ConfigOption);
+const decodeModes = Schema.decodeUnknownOption(Modes);
+
+/** What an agent lets its user choose. What it did not say, or not in a way Wanda can read, is undefined. */
+export interface Offers {
+	readonly configOptions: ReadonlyArray<typeof ConfigOption.Type> | undefined;
+	/** The older way to offer modes. */
+	readonly modes: typeof Modes.Type | undefined;
+}
+/** An option that cannot be read is skipped, so that the others stay. */
+export function offersOf({ configOptions, modes }: { readonly configOptions?: unknown; readonly modes?: unknown }): Offers {
+	return {
+		configOptions: Array.isArray(configOptions) ? configOptions.flatMap((given: unknown) => Option.toArray(decodeConfigOption(given))) : undefined,
+		modes: Option.getOrUndefined(decodeModes(modes)),
+	};
+}
 
 /** What an agent can do, by its answer to `initialize`. */
 export interface Capabilities {
@@ -90,8 +106,28 @@ export interface Capabilities {
 	readonly image: boolean;
 	readonly embeddedContext: boolean;
 }
-export function capabilitiesOf(value: unknown): Capabilities {
+function capabilitiesOf(value: unknown): Capabilities {
 	const { loadSession, sessionCapabilities, promptCapabilities } = fieldsOf(value);
 	const { resume, close } = fieldsOf(sessionCapabilities), { image, embeddedContext } = fieldsOf(promptCapabilities);
 	return { loadSession: !!loadSession, resume: !!resume, close: !!close, image: !!image, embeddedContext: !!embeddedContext };
 }
+
+const text = (value: unknown) => typeof value === 'string' ? value : undefined;
+
+/** A request to an agent, and what Wanda reads of its reply. A reply that lacks something is fine: whoever needs it says so. */
+export interface Ask<Reply> {
+	readonly method: string;
+	readonly read: (reply: Fields) => Reply;
+}
+const asks = <Reply>(method: string, read: (reply: Fields) => Reply): Ask<Reply> => ({ method, read });
+
+export const requests = {
+	initialize: asks('initialize', ({ protocolVersion, agentCapabilities }) => ({ protocolVersion, capabilities: capabilitiesOf(agentCapabilities) })),
+	newSession: asks('session/new', reply => ({ sessionId: text(reply['sessionId']), offers: offersOf(reply) })),
+	resumeSession: asks('session/resume', offersOf),
+	loadSession: asks('session/load', offersOf),
+	closeSession: asks('session/close', () => undefined),
+	setMode: asks('session/set_mode', offersOf),
+	setOption: asks('session/set_config_option', offersOf),
+	prompt: asks('session/prompt', ({ stopReason }) => ({ stopReason: text(stopReason) })),
+};

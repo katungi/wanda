@@ -17,11 +17,11 @@ import type { Item, Message, SavedThread } from '../src/items.ts';
 import { carried } from '../src/preferences.ts';
 import { Processes } from '../src/processes.ts';
 import type { Launch } from '../src/processes.ts';
-import { decodePermission, decodeUpdate, fieldsOf } from '../src/protocol.ts';
+import { decodePermission, decodeUpdate, fieldsOf, requests } from '../src/protocol.ts';
 import { makeSignIn, signInLink } from '../src/signin.ts';
 import type { SignInHost, SigningAgent } from '../src/signin.ts';
 import { Thread } from '../src/thread.ts';
-import type { ThreadHost } from '../src/thread.ts';
+import type { Changed, ThreadHost } from '../src/thread.ts';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wanda-agent-'));
 afterAll(() => { fs.rmSync(folder, { recursive: true, force: true }); });
@@ -54,7 +54,7 @@ const connect = Effect.fnUntraced(function* (flags: ReadonlyArray<string>, optio
 	const agent: Agent = { id: 'fake', name: 'Fake', plan: '', bin: 'fake' };
 	const services = { connections, scope: yield* Effect.scope };
 	const open = (chat: Partial<SavedThread> = {}) => Effect.sync(() => new Thread({
-		cwd: folder, stopTimeout: 150, trusted: () => true, agent: () => agent, changed: () => { /* nothing draws it */ }, save: () => Effect.void,
+		cwd: folder, stopTimeout: 150, trusted: () => true, agent: () => agent, changed: () => { /* nothing draws it */ }, save: () => Effect.void, saveOptions: () => Effect.void,
 		preferences: () => saved, savePreference: (_, id, value, everywhere) => Effect.sync(() => { saved[everywhere ? 'user' : 'folder'][id] = value; }), ...options,
 	}, { id: 'chat', agentId: 'fake', ...chat }, services));
 	return { connections, saved, open };
@@ -145,6 +145,14 @@ it('updates and questions of the wrong shape are told apart', () => {
 });
 
 // Chats
+
+it('a reply that lacks something, or has it in a wrong shape, is read for what is left', () => {
+	const model = { type: 'select', id: 'model' };
+	expect(requests.newSession.read({ sessionId: 7, configOptions: [{ id: 'odd' }, model, null], modes: 'odd' })).toEqual({ sessionId: undefined, offers: { configOptions: [model], modes: undefined } });
+	expect(requests.setOption.read({})).toEqual({ configOptions: undefined, modes: undefined });
+	expect(requests.prompt.read({ stopReason: null })).toEqual({ stopReason: undefined });
+	expect(requests.initialize.read({ protocolVersion: 1, agentCapabilities: null })).toMatchObject({ protocolVersion: 1, capabilities: { resume: false, loadSession: false, close: false } });
+});
 
 it.live('closing during the start ends the process too', () => Effect.gen(function* () {
 	const { thread, connections } = yield* chat(['mute']);
@@ -318,6 +326,27 @@ it.live('closing a chat closes its session, also one that is still opening', () 
 	expect(connections.clients()).toHaveLength(1);
 }));
 
+it.live('a chat that closes or loses its agent while its saved choices are taken over leaves that session', () => Effect.gen(function* () {
+	const { connections, open, saved } = yield* connect(['ignore:session/set_config_option'], { startTimeout: 500 });
+	saved.user['model'] = 'large';
+	const begin = Effect.fnUntraced(function* (thread: Thread) {
+		const opening = yield* Effect.forkChild(Effect.exit(thread.ensure));
+		yield* until(() => connections.clients().length === 1);
+		const [acp] = connections.clients();
+		yield* acp?.request('arrived', { method: 'session/set_config_option' }) ?? Effect.void;
+		return { opening, acp };
+	});
+	const closed = yield* open(), { acp } = yield* begin(closed);
+	yield* closed.close;
+	expect(yield* acp?.request('arrived', { method: 'session/close' }) ?? Effect.void).toEqual({ sessionId: 's0' });
+	yield* connections.restart;
+	const lost = yield* open(), { opening } = yield* begin(lost);
+	yield* connections.restart;
+	yield* Fiber.join(opening);
+	yield* lost.run(message('hi'));
+	expect(textOf(lost.items.at(-1))).toBe('hello');
+}));
+
 it.live('an agent that never opens a session fails the turn, and the next message asks again', () => Effect.gen(function* () {
 	const { thread } = yield* chat(['ignore:session/new'], { startTimeout: 150 });
 	yield* thread.run(message('hi'));
@@ -423,7 +452,7 @@ it.live('a choice made before the agent runs is taken over', () => Effect.gen(fu
 }));
 
 it.live('a choice that the agent refuses is taken back on the page', () => Effect.gen(function* () {
-	const told: Array<string> = [];
+	const told: Array<Changed> = [];
 	const { thread } = yield* chat(['strict'], { changed: (_, what) => { told.push(what); } });
 	yield* thread.ensure;
 	told.length = 0;

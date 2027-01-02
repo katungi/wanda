@@ -1,11 +1,11 @@
 import { Context, Data, Deferred, Effect, Fiber, Layer, Option, Scope } from 'effect';
-import { makeAcpClient } from './acp.ts';
+import { ask, makeAcpClient } from './acp.ts';
 import type { AcpClient } from './acp.ts';
 import { Agents } from './agents.ts';
 import type { Agent, LaunchFailure, Progress } from './agents.ts';
 import { AgentClosed, AgentRefused } from './errors.ts';
 import { Processes } from './processes.ts';
-import { capabilitiesOf, decodePermission, decodeUpdate, fieldsOf } from './protocol.ts';
+import { decodePermission, decodeUpdate, requests } from './protocol.ts';
 import type { Capabilities, Fields, Permission, PermissionOutcome, SessionUpdate } from './protocol.ts';
 
 const protocolVersion = 1;
@@ -111,15 +111,14 @@ function makeSessions(name: string) {
 }
 
 /** Gives what the agent says it can do. */
-const greet = (client: AcpClient, { name }: Agent, version: string) => client.request('initialize', {
+const greet = (client: AcpClient, { name }: Agent, version: string) => ask(client, requests.initialize, {
 	protocolVersion, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'wanda', title: 'Wanda', version },
 }).pipe(
 	Effect.timeoutOrElse({ duration: '1 minute', orElse: () => Effect.fail(new AgentClosed({ message: `${name} did not answer, so Wanda closed it.`, reason: 'unresponsive' })) }),
-	Effect.map(fieldsOf),
 	Effect.filterOrFail(
 		({ protocolVersion: theirs }) => theirs === protocolVersion,
 		() => new AgentClosed({ message: `${name} speaks another version of the Agent Client Protocol than Wanda. Update ${name} or Wanda.`, reason: 'version' })),
-	Effect.map(info => capabilitiesOf(info['agentCapabilities'])));
+	Effect.map(({ capabilities }) => capabilities));
 
 /** One running process per agent, shared by its chats. */
 export class Connections extends Context.Service<Connections, {

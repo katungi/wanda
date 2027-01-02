@@ -234,7 +234,7 @@ export class Agents extends Context.Service<Agents, {
 			if (!adapter) {
 				return { command, args: agent.args ?? [], env, cwd };
 			}
-			const entry = yield* install.run(adapter.name, onProgress(`Setting up ${agent.name}`).pipe(Effect.andThen(installAdapter(adapter, env))));
+			const entry = yield* install(adapter.name, onProgress(`Setting up ${agent.name}`).pipe(Effect.andThen(installAdapter(adapter, env))));
 			return { command: process.execPath, args: [entry], env: { ...env, [adapter.bin]: command }, cwd };
 		});
 
