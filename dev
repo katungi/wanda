@@ -1,0 +1,120 @@
+#!/bin/bash
+# Builds and runs Wanda from this checkout. Usage: ./dev [<command>] [<file, folder or app flag>...]
+#
+#   ./dev              Build what changed (debug) and run it
+#   ./dev start        Run the last debug build again, without building
+#   ./dev fresh        Like the first launch: empty temporary data, deleted when Wanda quits
+#   ./dev release      Build what changed (release, slow to build) and run it
+#   ./dev watch        Rebuild the chat and onboarding pages on every save; restart Wanda to see them
+#   ./dev app          Make native/target/Wanda.app (macOS)
+#   ./dev setup        Get VS Code's source and cargo-gc, once per clone
+#   ./dev help         Show this
+#
+# Examples: ./dev ~/projects/site    ./dev fresh --onboarding-slow-motion
+#
+# Settings and extensions go to ~/.wanda-dev/<checkout folder>, apart from an installed Wanda and from other worktrees.
+# WANDA_DEV_DATA names another folder.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+agent=$root/extensions/builtin/wanda-agent
+data=${WANDA_DEV_DATA:-$HOME/.wanda-dev/$(basename "$root")}
+
+# Pinned tool versions of this computer, if it has them (a Zig, Node or Rust other than the ones on PATH).
+toolchain=$HOME/.local/share/rscode-toolchain/env.sh
+# shellcheck disable=SC1090
+if [[ -f $toolchain ]]; then source "$toolchain"; fi
+
+fail() {
+  echo "dev: $*" >&2
+  exit 1
+}
+
+setup() {
+  cd "$root"
+  if [[ ! -e upstream ]]; then
+    # A worktree shares the main checkout's VS Code tree.
+    local main
+    main=$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd)")
+    if [[ -d $main/upstream ]]; then
+      ln -s "$main/upstream" upstream
+    else
+      git clone --branch 1.151.0 --depth 1 https://github.com/microsoft/vscode upstream
+    fi
+  fi
+  if [[ ! -d upstream/out || ! -d upstream/node_modules ]]; then
+    (cd upstream && npx -y pnpm@12.26.0 install && npx -y pnpm@12.26.0 run compile)
+  fi
+  command -v cargo-gc >/dev/null || cargo install cargo-gc --version 0.2.0 --locked
+  echo "Ready. Run ./dev"
+}
+
+# The extension host when its inputs changed (as package-app checks), else only the agent's pages, which take a moment.
+build_js() {
+  local bundle=$root/out-exthost/bootstrap-exthost.js input
+  for input in "$root"/port/tools/build/build-exthost "$root"/port/product.json "$root"/port/patches/src-*.patch "$agent"/{package.json,bun.lock}; do
+    if [[ ! -f $bundle || $input -nt $bundle || ! -d $agent/node_modules ]]; then
+      echo "dev: building the extension host"
+      bun "$root/port/tools/build/build-exthost"
+      return
+    fi
+  done
+  (cd "$agent" && bun run --silent build >/dev/null)
+}
+
+# build [--release]
+build() {
+  [[ -d $root/upstream/out ]] || fail "VS Code's source is missing or not compiled: run ./dev setup"
+  build_js
+  (cd "$root/native" && cargo gc build -p app "$@")
+}
+
+# run <debug|release> <data folder> [<app argument>...]: in the caller's folder, so relative paths work.
+run() {
+  local binary=$root/native/target/$1/wanda folder=$2
+  shift 2
+  [[ -x $binary ]] || fail "no build yet: run ./dev"
+  # The app takes its PATH from the login shell, which may have an older Bun; one beside the binary comes first.
+  ln -sf "$(command -v bun)" "$(dirname "$binary")/bun"
+  "$binary" --user-data-dir "$folder/data" --extensions-dir "$folder/extensions" --shared-data-dir "$folder/shared" "$@"
+}
+
+command=run
+case ${1:-} in
+  start | fresh | release | watch | app | setup | help)
+    command=$1
+    shift
+    ;;
+  -h | --help) command=help ;;
+esac
+
+case $command in
+  run)
+    build
+    run debug "$data" "$@"
+    ;;
+  start) run debug "$data" "$@" ;;
+  release)
+    build --release
+    run release "$data" "$@"
+    ;;
+  fresh)
+    build
+    # In /tmp: the app's socket is in this folder, and a unix socket allows only a short path.
+    temporary=$(mktemp -d /tmp/wanda-fresh.XXXXXX)
+    trap 'rm -rf "$temporary"' EXIT
+    run debug "$temporary" --onboarding "$@"
+    ;;
+  watch)
+    [[ -d $agent/node_modules ]] || build_js
+    cd "$agent"
+    exec bun run watch
+    ;;
+  app)
+    [[ $(uname -s) == Darwin ]] || fail "only on macOS; on Linux use port/tools/linux/package-linux"
+    build --release
+    cd "$root"
+    VSCODE_GPUI_EXTENSIONS=${VSCODE_GPUI_EXTENSIONS:-$root/upstream/extensions} port/tools/macos/package-app
+    ;;
+  setup) setup ;;
+  help) sed -n '2,/^set -/{/^set -/d;s/^# \{0,1\}//;p;}' "${BASH_SOURCE[0]}" ;;
+esac
