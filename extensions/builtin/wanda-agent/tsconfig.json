@@ -14,12 +14,16 @@
 		"noUncheckedIndexedAccess": true,
 		"noImplicitOverride": true,
 		"noFallthroughCasesInSwitch": true,
+		"noUnusedLocals": true,
 		"verbatimModuleSyntax": true,
 		"isolatedModules": true,
 		"erasableSyntaxOnly": true,
+		"allowImportingTsExtensions": true,
 		"skipLibCheck": true,
 		// The Effect rules come from oxlint (oxlint.config.mts), so the language service does not repeat them.
 		"plugins": [{ "name": "@effect/language-service", "diagnostics": false }]
 	},
-	"include": ["*.js", "src", "test", "oxlint.config.mts", "vitest.config.mts"]
+	"include": ["src", "test", "oxlint.config.mts", "vitest.config.mts"],
+	// The pages have a browser around them instead (src/pages/tsconfig.json).
+	"exclude": ["src/pages"]
 }
