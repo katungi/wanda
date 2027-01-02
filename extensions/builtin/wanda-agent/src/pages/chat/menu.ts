@@ -105,7 +105,8 @@ export function menuSearch(rows: ReadonlyArray<{ readonly element: HTMLElement; 
 			const first = rows.find(({ element }) => !element.hidden);
 			for (const row of rows) { row.element.classList.toggle('active', row === first); }
 		},
-		onkeydown: menuKey,
+		// Gives nothing back: a handler that returns false keeps the key from the field.
+		onkeydown: event => { menuKey(event); },
 	});
 	return search;
 }
