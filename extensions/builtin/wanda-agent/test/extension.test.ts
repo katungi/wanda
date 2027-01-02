@@ -52,6 +52,16 @@ it('a message gets its reply, and the chat opens again in the next window', asyn
 	expect([fs.existsSync(chatFile(id)), seen.errors]).toEqual([false, []]);
 });
 
+it('a reply that is cut off by the end of the window is kept', async () => {
+	activate(context);
+	const page = openPanel();
+	page.say({ type: 'send', message: { text: 'hang', files: [], images: [] } });
+	await until(() => { expect(last(page, 'items')?.items).toContainEqual([1, expect.objectContaining({ text: 'working' })]); });
+	const id = last(page, 'state')?.['thread'];
+	await deactivate();
+	expect(JSON.parse(fs.readFileSync(chatFile(id), 'utf8')).items).toMatchObject([{ k: 'user', text: 'hang' }, { k: 'text', text: 'working' }]);
+});
+
 it('a chat that an earlier version saved opens', async () => {
 	const items = [
 		{ k: 'user', text: 'old', files: [{ uri: 'file:///a', name: 'a' }], images: [] }, { k: 'thought', text: 'hm', mid: null, start: 1, end: 2 },

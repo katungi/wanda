@@ -4,24 +4,28 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, expect, it } from '@effect/vitest';
-import { Cause, Context, Effect, Exit, Fiber, Layer, Logger, Option, Schedule, Scope } from 'effect';
+import { Cause, Context, Effect, Exit, Fiber, Layer, Logger, Option, PubSub, Schedule, Scope } from 'effect';
 import { makeAcpClient } from '../src/acp.ts';
 import type { Handlers, Limits } from '../src/acp.ts';
+import { makeAgentSetup } from '../src/agent-setup.ts';
 import { Agents, listAgents } from '../src/agents.ts';
 import type { Agent, AgentInfo } from '../src/agents.ts';
 import { Changes } from '../src/changes.ts';
 import { Connections } from '../src/connections.ts';
-import { AgentClosed, AgentMissing, EditorError } from '../src/errors.ts';
+import { lostSession } from '../src/dialects.ts';
+import { AgentClosed, AgentMissing, AgentRefused, EditorError } from '../src/errors.ts';
 import { decodeSavedThread, savedItems } from '../src/items.ts';
 import type { Item, Message, SavedThread } from '../src/items.ts';
 import { carried } from '../src/preferences.ts';
 import { Processes } from '../src/processes.ts';
 import type { Launch } from '../src/processes.ts';
 import { decodePermission, decodeUpdate, fieldsOf, requests } from '../src/protocol.ts';
+import { AgentSettings } from '../src/settings.ts';
 import { makeSignIn, signInLink } from '../src/signin.ts';
 import type { SignInHost, SigningAgent } from '../src/signin.ts';
 import { Thread } from '../src/thread.ts';
 import type { Changed, ThreadHost } from '../src/thread.ts';
+import { makeContext } from './vscode.mjs';
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wanda-agent-'));
 afterAll(() => { fs.rmSync(folder, { recursive: true, force: true }); });
@@ -315,13 +319,17 @@ it.live('restarting an agent that says hello ends it for all who wait, and the n
 /** What the agent got with a method, once it did. */
 const arrived = (connections: Context.Service.Shape<typeof Connections>, method: string) => Effect.suspend(() => connections.clients()[0]?.request('arrived', { method }) ?? Effect.die('no agent'));
 
+/** Lets an agent that is `held` open its sessions. */
+const release = (connections: Context.Service.Shape<typeof Connections>) => Effect.suspend(() => connections.clients()[0]?.notify('release') ?? Effect.void);
+
 it.live('closing a chat closes its session, also one that is still opening', () => Effect.gen(function* () {
-	const { thread, connections } = yield* chat(['slow']);
+	const { thread, connections } = yield* chat(['held']);
 	const opening = yield* Effect.forkChild(Effect.exit(thread.ensure));
 	yield* until(() => connections.clients().length > 0);
 	yield* arrived(connections, 'session/new');
 	yield* thread.close;
 	expect(Exit.isFailure(yield* Fiber.join(opening))).toBe(true);
+	yield* release(connections);
 	expect(yield* arrived(connections, 'session/close')).toEqual({ sessionId: 's0' });
 	expect(connections.clients()).toHaveLength(1);
 }));
@@ -355,6 +363,42 @@ it.live('an agent that never opens a session fails the turn, and the next messag
 	expect(textOf(thread.items.at(-1))).toBe('hello');
 }));
 
+it.live('a session that opens too late is closed', () => Effect.gen(function* () {
+	const { thread, connections } = yield* chat(['held'], { startTimeout: 150 });
+	expect((yield* Effect.flip(thread.ensure)).message).toContain('did not answer in time');
+	yield* release(connections);
+	expect(yield* arrived(connections, 'session/close')).toEqual({ sessionId: 's0' });
+}));
+
+it.live.each(['usual', 'older'])('what an agent says right after it opened a session is newer than its reply (%s)', flag => Effect.gen(function* () {
+	const { thread } = yield* chat(['eager', flag]);
+	yield* thread.ensure;
+	yield* until(() => thread.mode?.value === 'plan');
+}));
+
+const refused = (message: string, code = -32603) => lostSession(new AgentRefused({ message, code }));
+
+it('only an agent that no longer has a session makes a chat start anew', () => {
+	expect(['No such session', 'Session not found', 'No conversation found with session ID: a', 'Invalid session identifier "a"', 'no rollout found for thread id a', 'Session a does not exist'].filter(text => !refused(text))).toEqual([]);
+	expect([-32002, -32601, -32602].filter(code => !refused('Refused', code))).toEqual([]);
+	expect(['Overloaded', 'Internal error', 'Session could not be loaded: rate limit', 'No session slots are free right now'].filter(text => refused(text))).toEqual([]);
+	expect(refused('Sign in, no session found', -32000)).toBe(false);
+});
+
+it.live('a turn that fails is logged, and one that was ended is not', () => {
+	const log: Array<string> = [];
+	return Effect.gen(function* () {
+		const { thread, connections } = yield* chat(['ignore:session/new'], { startTimeout: 150 });
+		yield* thread.run(message('hi'));
+		expect(log).toEqual([expect.stringContaining('Fake: a turn failed:')]);
+		const turn = yield* Effect.forkChild(thread.run(message('hang')));
+		yield* until(() => working(thread));
+		yield* connections.restart;
+		yield* Fiber.join(turn);
+		expect(log.filter(line => line.includes('a turn failed'))).toHaveLength(1);
+	}).pipe(Effect.provide(logging(log)));
+});
+
 it.live('a chat keeps its session when reopening it fails for now, and starts anew when the agent lost it', () => Effect.gen(function* () {
 	const saved: Partial<SavedThread> = { sessionId: 'old', items: [{ k: 'user', text: 'before', files: [], images: [] }] };
 	const later = yield* (yield* connect(['ignore:session/resume'], { startTimeout: 150 })).open(saved);
@@ -362,6 +406,11 @@ it.live('a chat keeps its session when reopening it fails for now, and starts an
 	expect([later.sessionId, later.items.at(-1)?.k]).toEqual(['old', 'error']);
 	yield* later.run(message('hi'));
 	expect([later.sessionId, textOf(later.items.at(-1)), later.items.some(({ k }) => k === 'note')]).toEqual(['old', 'hello', false]);
+	const busy = yield* (yield* connect(['busy'])).open(saved);
+	yield* busy.run(message('hi'));
+	expect([busy.sessionId, busy.items.at(-1)]).toMatchObject(['old', { k: 'error', text: 'Overloaded' }]);
+	yield* busy.run(message('hi'));
+	expect([busy.sessionId, textOf(busy.items.at(-1))]).toEqual(['old', 'hello']);
 	const lost = yield* (yield* connect(['forgetful'])).open(saved);
 	yield* lost.run(message('hi'));
 	expect([lost.sessionId, lost.items.slice(-2).map(({ k }) => k), textOf(lost.items.at(-2))]).toEqual(['s0', ['note', 'text'], expect.stringContaining('could not reopen this chat')]);
@@ -495,7 +544,7 @@ const signIn = Effect.fnUntraced(function* (flags: ReadonlyArray<string>, { sign
 	const file = path.join(folder, `signed-in-${signIns++}`);
 	const { command: node, args, env } = command('claude.js', ...flags);
 	const agent: SigningAgent = { id: 'fake', name: 'Fake', plan: '', bin: 'fake', signIn: { hosts, others: '', ways: [{ id: 'usual', name: 'Usual', args: [...args, 'auth', 'login'] }] } };
-	const signing = yield* makeSignIn({ grace: 200, timeout: 5000, changed: ({ phase }) => { phases.push(phase); }, done: () => Effect.void, ...options }).pipe(Effect.provideService(Agents, Agents.of({
+	const signing = yield* makeSignIn({ grace: 200, timeout: 5000, changed: ({ phase }) => { phases.push(phase); }, done: Effect.void, ...options }).pipe(Effect.provideService(Agents, Agents.of({
 		launch: () => Effect.die('not a chat'),
 		locate: () => missing ? Effect.fail(new AgentMissing({ message: 'Fake is not installed.' })) : Effect.succeed({ command: node, env: { ...env, SIGNED_IN: file } }),
 		detect: () => Effect.sync((): ReadonlyArray<AgentInfo> => [{ id: 'fake', name: 'Fake', plan: '', signIn: true, installed: true, signedIn: signedIn ?? fs.existsSync(file), account: 'Max' }]),
@@ -518,11 +567,11 @@ it.layer(Processes.layer, { excludeTestServices: true })('sign-in', test => {
 
 	test.effect('what follows a sign-in happens once, before all who wait for it go on', () => Effect.gen(function* () {
 		const followed: Array<string> = [];
-		const { signing, begin, start } = yield* signIn([], { done: id => Effect.sleep('50 millis').pipe(Effect.andThen(Effect.sync(() => { followed.push(id); }))) });
+		const { signing, begin, start } = yield* signIn([], { done: Effect.sleep('50 millis').pipe(Effect.andThen(Effect.sync(() => { followed.push('refresh'); }))) });
 		const first = yield* begin, second = yield* Effect.forkChild(start);
 		signing.submit('right-code#state');
 		for (const running of [first, second]) {
-			expect([(yield* Fiber.join(running)).phase, followed]).toEqual(['done', ['fake']]);
+			expect([(yield* Fiber.join(running)).phase, followed]).toEqual(['done', ['refresh']]);
 		}
 	}));
 
@@ -578,6 +627,31 @@ it.layer(Processes.layer, { excludeTestServices: true })('sign-in', test => {
 		expect([signing.state.phase, signing.link, signing.submit('right-code#state')]).toEqual(['starting', undefined, false]);
 		yield* Fiber.join(running);
 	}));
+});
+
+it.live('the chats hear of a sign-in before the page, and neither waits for the look at all agents', () => Effect.gen(function* () {
+	const { command: node, args: [script], env } = command('claude.js'), bin = path.join(folder, 'claude');
+	fs.writeFileSync(bin, `#!/bin/sh\nexec '${node}' '${script}' browser\n`, { mode: 0o755 });
+	const claude: AgentInfo = { id: 'claude', name: 'Claude Code', plan: '', signIn: true, installed: true, signedIn: true };
+	const setup = yield* makeAgentSetup(new AgentSettings(makeContext(folder, folder))).pipe(Effect.provideService(Agents, Agents.of({
+		launch: () => Effect.die('not a chat'),
+		locate: () => Effect.succeed({ command: bin, env: { ...env, SIGNED_IN: path.join(folder, 'signed-in-setup') } }),
+		detect: wanted => wanted.length === 1 ? Effect.succeed([claude]) : Effect.never,
+	})));
+	const events = yield* setup.events, heard: Array<string> = [];
+	yield* Effect.forkScoped(setup.signInTo('claude'));
+	yield* PubSub.take(events).pipe(
+		Effect.tap(event => Effect.sync(() => { heard.push(event._tag === 'SignInChanged' ? event.signIn.phase : event._tag); })),
+		Effect.repeat({ until: event => event._tag === 'SignInChanged' && event.signIn.phase === 'done' }),
+		Effect.timeout('4 seconds'));
+	expect(heard).toEqual(['starting', 'waiting', 'checking', 'SignedIn', 'done']);
+}).pipe(Effect.provide(Processes.layer)));
+
+it.live('a sign-in that cannot start says so, in the log too', () => {
+	const log: Array<string> = [];
+	return ends([], { missing: true }).pipe(
+		Effect.tap(state => Effect.sync(() => { expect([state, log]).toMatchObject([{ phase: 'failed', error: 'Fake is not installed.' }, [expect.stringContaining('A sign-in failed:')]]); })),
+		Effect.provide([Processes.layer, logging(log)]));
 });
 
 it('only a link of the maker is offered', () => {

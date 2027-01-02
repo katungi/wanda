@@ -3,7 +3,7 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const flags = new Set(process.argv.slice(2));
-const send = message => process.stdout.write(`${typeof message === 'string' ? message : JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+const send = (...messages) => process.stdout.write(messages.map(message => `${typeof message === 'string' ? message : JSON.stringify({ jsonrpc: '2.0', ...message })}\n`).join(''));
 const update = (sessionId, update) => send({ method: 'session/update', params: { sessionId, update } });
 
 if (flags.has('stubborn')) { process.on('SIGTERM', () => { }); }
@@ -43,10 +43,15 @@ async function receive({ id, method, params, result, error }) {
 		case 'session/resume':
 		case 'session/new': {
 			if (method === 'session/resume' && flags.has('forgetful')) { return send({ id, error: { code: -32603, message: 'No such session' } }); }
-			if (flags.has('slow')) { await new Promise(resolve => { setTimeout(resolve, 200); }); }
+			if (method === 'session/resume' && flags.delete('busy')) { return send({ id, error: { code: -32603, message: 'Overloaded' } }); }
+			if (flags.has('held')) { await arrival('release').promise; }
 			const sessionId = params.sessionId ?? `s${sessions.size}`;
 			sessions.set(sessionId, { model: 'small', mode: 'default' });
-			return reply({ sessionId, configOptions: configOptions(sessionId), ...older && { modes: { currentModeId: 'default', availableModes: modes } } });
+			const opened = { id, result: { sessionId, configOptions: configOptions(sessionId), ...older && { modes: { currentModeId: 'default', availableModes: modes } } } };
+			if (!flags.has('eager')) { return send(opened); }
+			sessions.get(sessionId).mode = 'plan';
+			// In one piece, so that both are there before the chat is.
+			return send(opened, { method: 'session/update', params: { sessionId, update: older ? { sessionUpdate: 'current_mode_update', currentModeId: 'plan' } : { sessionUpdate: 'config_option_update', configOptions: configOptions(sessionId) } } });
 		}
 		case 'session/set_config_option': if (flags.has('strict')) { return send({ id, error: { code: -32603, message: 'Not on your plan' } }); } sessions.get(params.sessionId)[params.configId] = params.value; return reply({ configOptions: configOptions(params.sessionId) });
 		case 'session/set_mode': case 'session/close': return reply({});
@@ -79,7 +84,7 @@ async function receive({ id, method, params, result, error }) {
 			return reply({ stopReason: 'end_turn' });
 		case 'pids': return reply({ pid: process.pid, child: await child, stray: await stray });
 		case 'long': return reply({ text: 'é'.repeat(params.length) });
-		case 'noise': ['', 'banner', '[]', 'null', '7', '{"id":99,"result":{}}'].forEach(send); return reply({ fine: true });
+		case 'noise': ['', 'banner', '[]', 'null', '7', '{"id":99,"result":{}}'].forEach(line => send(line)); return reply({ fine: true });
 		case 'callback': receive.waiting = id; send({ method: 'note', params: null }); return send({ id: 'back', method: 'ask', params: 'odd' });
 		case 'exit': return process.exit(0);
 	}

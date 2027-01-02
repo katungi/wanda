@@ -1,10 +1,10 @@
-import { Cause, Data, Deferred, Effect, Exit, Fiber } from 'effect';
+import { Cause, Data, Deferred, Effect, Exit, Fiber, Latch } from 'effect';
 import type { Context, Scope } from 'effect';
 import { ask } from './acp.ts';
 import type { Agent } from './agents.ts';
 import { Changes } from './changes.ts';
 import type { Connection, Connections, Session } from './connections.ts';
-import { absolute, stepOf } from './dialects.ts';
+import { absolute, lostSession, stepOf } from './dialects.ts';
 import { AgentClosed, AgentMissing, ChatError, messageOf } from './errors.ts';
 import type { ChatFailure } from './errors.ts';
 import { cancelled, unfinished } from './items.ts';
@@ -93,6 +93,8 @@ interface Turn {
 	asked?: Opened;
 }
 const turnOf = (message: Message): Turn => ({ message, stop: Deferred.makeUnsafe() });
+/** Whether a turn ended early because the user, or Wanda's own end, asked for that. */
+const intended = ({ stopped }: Turn, error: ChatFailure) => stopped !== undefined || (error._tag === 'AgentClosed' && (error.reason === 'disposed' || error.reason === 'restarted'));
 
 /** One chat: its session with the agent, and the turns of its messages. */
 export class Thread implements Session {
@@ -111,6 +113,8 @@ export class Thread implements Session {
 
 	/** The turn that runs, or that is about to. */
 	private turn: Turn | undefined;
+	/** Open while no turn runs. */
+	private readonly rest = Latch.makeUnsafe(true);
 	private session: SessionState = Closed();
 
 	private readonly host: ThreadHost;
@@ -204,10 +208,10 @@ export class Thread implements Session {
 		return session;
 	}).pipe(Effect.onError(() => Effect.sync(() => { this.setProgress(''); })));
 
-	/** Asks the agent for a new session. One that arrives after the chat was closed is closed too. */
+	/** Asks the agent for a new session. One that arrives after the chat was closed, or too late, is closed too. */
 	private readonly begin = Effect.fnUntraced({ self: this }, function* (connection: Connection, cwd: string) {
-		const asked = yield* this.request(connection, requests.newSession, { cwd, mcpServers: [] }).pipe(Effect.forkIn(this.scope, { startImmediately: true }));
-		const { sessionId: id, offers } = yield* Fiber.join(asked).pipe(Effect.onInterrupt(() => Fiber.join(asked).pipe(
+		const asked = yield* ask(connection.client, requests.newSession, { cwd, mcpServers: [] }).pipe(Effect.forkIn(this.scope, { startImmediately: true }));
+		const { sessionId: id, offers } = yield* this.inTime(Fiber.join(asked)).pipe(Effect.onError(() => Fiber.join(asked).pipe(
 			Effect.flatMap(({ sessionId }) => sessionId === undefined ? Effect.void : this.leave({ connection, id: sessionId })),
 			Effect.ignore,
 			Effect.forkIn(this.scope))));
@@ -231,7 +235,7 @@ export class Thread implements Session {
 			Effect.onInterrupt(() => this.leave({ connection, id: sessionId })),
 			Effect.onError(() => Effect.sync(() => { connection.detach(sessionId); })),
 			// Any other failure can be over the next time, so the chat keeps its session.
-			Effect.catchTag('AgentRefused', error => error.code === authRequired ? Effect.fail(error) : Effect.logWarning('Reopening a chat failed:', Cause.fail(error)).pipe(Effect.as(undefined))));
+			Effect.catchTag('AgentRefused', error => lostSession(error) ? Effect.logWarning('Reopening a chat failed:', Cause.fail(error)).pipe(Effect.as(undefined)) : Effect.fail(error)));
 	});
 
 	/** Ends a session. The agent goes on for its other chats. */
@@ -242,11 +246,13 @@ export class Thread implements Session {
 
 	/** For all but a prompt, which takes as long as it takes. */
 	private request<Reply>({ client }: Pick<Connection, 'client'>, what: Ask<Reply>, params: Fields) {
-		return ask(client, what, params).pipe(
-			Effect.timeoutOrElse({
-				duration: this.host.startTimeout ?? defaultStartTimeout,
-				orElse: () => Effect.fail(new ChatError({ message: `${this.name} did not answer in time. Send the message again, or restart it with Restart Agents.` })),
-			}));
+		return this.inTime(ask(client, what, params));
+	}
+	private inTime<A, E>(reply: Effect.Effect<A, E>) {
+		return reply.pipe(Effect.timeoutOrElse({
+			duration: this.host.startTimeout ?? defaultStartTimeout,
+			orElse: () => Effect.fail(new ChatError({ message: `${this.name} did not answer in time. Send the message again, or restart it with Restart Agents.` })),
+		}));
 	}
 
 	private get name() {
@@ -312,11 +318,15 @@ export class Thread implements Session {
 
 	/** Runs the turn of a message, then those of the messages that wait. */
 	readonly run = Effect.fn('Thread.run')({ self: this }, function* (message: Message) {
+		this.rest.closeUnsafe();
 		for (let turn: Turn | undefined = turnOf(message); turn;) {
 			this.turn = turn;
 			turn = yield* this.take(turn);
 		}
-	});
+	}, Effect.ensuring(this.rest.open));
+
+	/** Waits for the turns that run, until their last save has begun. */
+	readonly settled = this.rest.await;
 
 	/** Gives the turn that comes next. */
 	private readonly take = Effect.fnUntraced({ self: this }, function* (turn: Turn) {
@@ -327,6 +337,7 @@ export class Thread implements Session {
 		this.host.changed(this, 'state');
 		yield* this.host.save(this);
 		const held = yield* this.ask(turn).pipe(
+			Effect.tapError(error => intended(turn, error) ? Effect.void : Effect.logWarning(`${this.name}: a turn failed:`, Cause.fail(error))),
 			Effect.catchDefect(defect => Effect.logError('A turn failed:', Cause.die(defect)).pipe(Effect.andThen(new ChatError({ message: messageOf(defect) })))),
 			Effect.match({ onSuccess: () => false, onFailure: error => this.failed(turn, error) }));
 		yield* this.changes.settled;
@@ -360,15 +371,14 @@ export class Thread implements Session {
 	});
 
 	/** Says why a turn ended early. Returns whether that keeps the next message back. */
-	private failed({ stopped }: Turn, error: ChatFailure) {
-		const reason = error._tag === 'AgentClosed' ? error.reason : undefined;
-		if (reason === 'disposed') {
+	private failed(turn: Turn, error: ChatFailure) {
+		if (error._tag === 'AgentClosed' && error.reason === 'disposed') {
 			return true;
 		}
-		if (stopped || reason === 'restarted') {
+		if (intended(turn, error)) {
 			// The user asked for the end, so a message to send next still goes out.
 			this.transcript.push({ k: 'note', text: error.message });
-			return !stopped;
+			return !turn.stopped;
 		}
 		this.fail(error);
 		return true;
