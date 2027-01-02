@@ -71,8 +71,8 @@ hear<ToChatPage>(message => {
 		case 'state': {
 			const before = chat.state;
 			chat.state = message;
-			// Error cards name the agent and offer its sign-in.
-			drawTranscript(before.agent?.id === message.agent?.id ? new Set() : 'all');
+			// Error cards name the agent and offer its sign-in or its update.
+			drawTranscript(before.agent?.id === message.agent?.id && before.agent?.update?.to === message.agent?.update?.to ? new Set() : 'all');
 			drawQueue();
 			drawChanges();
 			drawComposer();

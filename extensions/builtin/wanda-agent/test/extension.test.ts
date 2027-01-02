@@ -18,6 +18,8 @@ const last = (page: Pick<ReturnType<typeof openPanel>, 'heard'>, type: string) =
 const chatFile = (id: string) => path.join(folder, 'storage', 'chats', crypto.createHash('sha256').update(folder).digest('hex').slice(0, 16), `${id}.json`);
 
 beforeEach(() => {
+	// The agents of this computer are looked up too, and no test asks the network for their latest versions.
+	vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
 	folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wanda-extension-'));
 	workspace.workspaceFolders = [{ uri: Uri.file(folder) }];
 	settings['wanda.customAgents'] = { Fake: { command: process.execPath, args: [path.join(import.meta.dirname, 'agent.js')] } };
@@ -27,6 +29,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
 	await deactivate();
+	vi.unstubAllGlobals();
 	fs.rmSync(folder, { recursive: true, force: true });
 });
 

@@ -10,6 +10,7 @@ import { output } from './processes.ts';
 import type { Launch, Output } from './processes.ts';
 import { fieldsOf } from './protocol.ts';
 import { makeShared } from './shared.ts';
+import { findSource } from './updates.ts';
 
 /** What the pickers show of an agent. A run of the extension keeps it for the next one. */
 const AgentInfo = Schema.Struct({
@@ -49,6 +50,7 @@ interface SignInWay {
  * not shipped, because the Claude Agent SDK's license does not allow Wanda to redistribute it.
  * `signIn`: the agents without it sign in with `login` in a terminal.
  * `requires`: tells from what the agent prints whether it is new enough.
+ * `updates`: its npm package, and its own command to update if it has one. Only for an agent whose models depend on its version.
  */
 export interface Agent {
 	readonly id: string;
@@ -62,6 +64,7 @@ export interface Agent {
 	readonly login?: string;
 	readonly signIn?: SignInFlow;
 	readonly status?: { readonly args: ReadonlyArray<string>; readonly read: (text: string) => AgentStatus };
+	readonly updates?: { readonly package: string; readonly command?: string };
 	readonly requires?: { readonly args: ReadonlyArray<string>; readonly met: (text: string) => boolean };
 }
 
@@ -94,21 +97,21 @@ const known: ReadonlyArray<Agent> = [
 				{ id: 'sso', name: 'Company SSO', args: ['auth', 'login', '--sso'] },
 			],
 		},
-		status: { args: ['auth', 'status'], read: claudeStatus },
+		status: { args: ['auth', 'status'], read: claudeStatus }, updates: { package: '@anthropic-ai/claude-code', command: 'claude update' },
 	},
 	{
 		id: 'codex', name: 'Codex', plan: 'ChatGPT Plus, Pro, Business or API', bin: 'codex', adapter: { name: 'codex', entry: '@agentclientprotocol/codex-acp/dist/index.js', bin: 'CODEX_PATH' },
 		install: 'npm install -g @openai/codex', login: 'codex login',
-		status: { args: ['login', 'status'], read: codexStatus },
+		status: { args: ['login', 'status'], read: codexStatus }, updates: { package: '@openai/codex', command: 'codex update' },
 	},
 	{ id: 'opencode', name: 'OpenCode', plan: 'Any provider, bring your own keys', bin: 'opencode', args: ['acp'], install: 'curl -fsSL https://opencode.ai/install | bash', login: 'opencode auth login' },
 	{ id: 'cursor', name: 'Cursor', plan: 'Cursor Pro or Business', bin: 'cursor-agent', args: ['acp'], install: 'curl https://cursor.com/install -fsS | bash', login: 'cursor-agent login' },
 	{
 		id: 'gemini', name: 'Gemini CLI', plan: 'Google account or API key', bin: 'gemini', args: ['--acp'], install: 'npm install -g @google/gemini-cli@latest', login: 'gemini',
-		requires: { args: ['--help'], met: text => /--acp\b/.test(text) },
+		requires: { args: ['--help'], met: text => /--acp\b/.test(text) }, updates: { package: '@google/gemini-cli' },
 	},
-	{ id: 'copilot', name: 'GitHub Copilot', plan: 'Copilot Pro or Business', bin: 'copilot', args: ['--acp'], install: 'npm install -g @github/copilot', login: 'copilot login' },
-	{ id: 'qwen', name: 'Qwen Code', plan: 'Qwen account or API key', bin: 'qwen', args: ['--acp'], install: 'npm install -g @qwen-code/qwen-code@latest', login: 'qwen' },
+	{ id: 'copilot', name: 'GitHub Copilot', plan: 'Copilot Pro or Business', bin: 'copilot', args: ['--acp'], install: 'npm install -g @github/copilot', login: 'copilot login', updates: { package: '@github/copilot', command: 'copilot update' } },
+	{ id: 'qwen', name: 'Qwen Code', plan: 'Qwen account or API key', bin: 'qwen', args: ['--acp'], install: 'npm install -g @qwen-code/qwen-code@latest', login: 'qwen', updates: { package: '@qwen-code/qwen-code' } },
 	{ id: 'goose', name: 'Goose', plan: 'Any provider, bring your own keys', bin: 'goose', args: ['acp'], install: 'brew install block-goose-cli', login: 'goose configure' },
 ];
 
@@ -195,7 +198,12 @@ export class Agents extends Context.Service<Agents, {
 				return info;
 			}
 			const said = status && (yield* output(found.command, status.args, found.env));
-			return { ...info, ...(said && status.read(said.text)), ...(yield* isOutdated(agent, found)) && { outdated: true } };
+			const ready = { ...info, ...(said && status.read(said.text)) };
+			if (!(yield* isOutdated(agent, found))) {
+				return ready;
+			}
+			const source = yield* findSource(agent, found.command);
+			return { ...ready, outdated: true, install: source?.command ?? installation };
 		}), { concurrency: 'unbounded' }));
 
 		/** Installs the locked adapter once, with the Bun that runs the extension host. */
